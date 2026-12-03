@@ -262,6 +262,9 @@ export type StoredChange = {
 	language?: string;
 	/** What the teacher asked for, when the set answers one request (task 248). */
 	request?: string;
+	/** The register ids of the notes the set was built from (task 268); absent in a set
+	 * stored before that task, whose coverage then counts the whole course and period. */
+	files?: string[];
 	set: unknown;
 };
 
@@ -279,6 +282,10 @@ function storedAt(path: string | null): StoredChange | null {
 					? "pending"
 					: null;
 		if (state === null) return null;
+		// The notes the set was built from (task 268); a set written before that task has none.
+		const from = Array.isArray(raw.files)
+			? raw.files.filter((id): id is string => typeof id === "string")
+			: [];
 		return {
 			kind: raw.kind === "exams" ? "exams" : "units",
 			state,
@@ -293,6 +300,7 @@ function storedAt(path: string | null): StoredChange | null {
 			...(typeof raw.request === "string"
 				? { request: raw.request.slice(0, 600) }
 				: {}),
+			...(from.length === 0 ? {} : { files: from }),
 			set: raw.set,
 		};
 	} catch {
@@ -531,7 +539,16 @@ export function readChangeSets(
 			refused: parsed.refused,
 			// A proposal for one request covers one unit: the whole period's pages don't apply.
 			...(stored.request === undefined
-				? { coverage: setCoverage(root, model, files, target, parsed.set) }
+				? {
+						coverage: setCoverage(
+							root,
+							model,
+							files,
+							target,
+							parsed.set,
+							stored.files,
+						),
+					}
 				: {}),
 		});
 	}
@@ -544,8 +561,9 @@ export function readChangeSets(
 }
 
 /**
- * Which of the period's text pages a proposal's facts cite (task 250), so the teacher sees
- * pages the AI never used.
+ * Which of the files a proposal was given had pages it never used (task 250), so the teacher
+ * sees them. The files are the notes the set was built from (task 268); a set stored before
+ * that task has none, and the whole course and period counts, as it did then.
  */
 export function setCoverage(
 	root: string,
@@ -553,8 +571,12 @@ export function setCoverage(
 	files: readonly FileRow[],
 	target: Target,
 	set: CleanSet,
+	builtFrom?: readonly string[],
 ): Coverage {
-	const rows = targetRows(files, target, model.curriculum.periods);
+	const wanted = builtFrom === undefined ? null : new Set(builtFrom);
+	const rows = targetRows(files, target, model.curriculum.periods).filter(
+		(row) => wanted === null || wanted.has(row.id),
+	);
 	const sources = set.units.flatMap((unit) =>
 		unit.lessons.flatMap((lesson) =>
 			lesson.facts.flatMap((fact) => fact.sources),
@@ -585,6 +607,8 @@ export function saveChangeSet(
 	today: Date,
 	/** What the teacher asked for, when the set answers one request (task 248). */
 	request?: string,
+	/** The register ids of the notes the set was built from (task 268). */
+	builtFrom?: readonly string[],
 ): Failure | { ok: true } {
 	// A set written for a period with no unit yet may still add its units after the author has
 	// accepted one of them; the set on disk remembers that it was made that way.
@@ -602,6 +626,9 @@ export function saveChangeSet(
 		accepted: [],
 		newUnits: allowNewUnits || given.units.length === 0,
 		...(request === undefined ? {} : { request }),
+		...(builtFrom === undefined || builtFrom.length === 0
+			? {}
+			: { files: [...builtFrom] }),
 		set,
 	});
 }
@@ -938,6 +965,22 @@ export type CollectUnitsInput = {
 };
 
 /**
+ * The register ids of the notes a units job's course folder carried ("01-<id>.md"), so a set
+ * collected from it records the files it was built from (task 268). Undefined when the folder
+ * holds none, which leaves the coverage of such a set as it was before.
+ */
+function carriedNotes(folder: string, course: string): string[] | undefined {
+	try {
+		const ids = readdirSync(join(folder, "courses", course, "notes"))
+			.map((name) => /^\d+-([0-9a-f]{12})\.md$/.exec(name)?.[1])
+			.filter((id): id is string => id !== undefined);
+		return ids.length === 0 ? undefined : ids;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
  * Reads a units job's out/ folder and keeps every change set that passes the checks. A period
  * that already has a pending set is skipped, so collecting twice writes nothing twice.
  */
@@ -1074,6 +1117,8 @@ export function collectUnitsFrom(
 			jobModel(record.tool),
 			input.today,
 			asked?.text,
+			// The notes the job's course folder carried: the files the set was built from.
+			carriedNotes(folder, target),
 		);
 		if (saved.ok) outcome.collected.push(target ?? entry);
 		else outcome.refused.push({ name: entry, code: "invalid" });

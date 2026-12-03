@@ -1543,6 +1543,8 @@ export function registerIpc(): void {
 				request: got.request,
 				text: pasted,
 				today: new Date(),
+				// The files the request was made from: the unit's own, or the period's.
+				builtFrom: got.context.rows.map((row) => row.id),
 			});
 			return kept.ok
 				? { ok: true, accepted: true, issue: "", view: null }

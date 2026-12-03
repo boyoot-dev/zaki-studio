@@ -863,6 +863,23 @@ h3 {
 	min-width: 0;
 }
 
+/* A proposal's card (task 268): its buttons stay on the title row whichever way the text grows,
+   so the owner always finds "Accept all" in the same place. The title wraps in its own column
+   and the buttons keep their width. */
+.change-head {
+	flex-wrap: nowrap;
+}
+
+.change-head > div:first-child {
+	flex: 1 1 auto;
+}
+
+.change-head .notes-row {
+	flex: none;
+	flex-wrap: nowrap;
+	align-items: flex-start;
+}
+
 .new-head h2 {
 	margin: 0;
 }

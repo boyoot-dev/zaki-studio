@@ -242,6 +242,8 @@ export function answerRequest(input: {
 	request: UnitRequest;
 	text: string;
 	today: Date;
+	/** The register ids of the files the request was made from (task 268). */
+	builtFrom?: readonly string[];
 }): { ok: true } | { ok: false; issue: string } {
 	const value = answerJson(input.text);
 	if (value === null)
@@ -267,6 +269,7 @@ export function answerRequest(input: {
 		"Claude or Gemini in the browser",
 		input.today,
 		input.request.text,
+		input.builtFrom,
 	);
 	if (!saved.ok)
 		return {

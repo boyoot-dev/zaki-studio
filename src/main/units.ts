@@ -84,13 +84,14 @@ function periodNotes(
 	});
 }
 
-/** The input one request carries: the first user line and the rest of the user content. */
+/** The input one request carries: the first user line, the rest of the user content, and the
+ * ids of the notes it was built from. */
 function requestInput(
 	root: string,
 	model: CurriculumModel,
 	target: Target,
 	rows: readonly FileRow[],
-): { first: string; text: string; notes: number } {
+): { first: string; text: string; notes: number; ids: string[] } {
 	// A course the project has not got yet, or a block it has no unit in, is an empty course:
 	// the model writes that period's units from the notes alone (task 178).
 	const course =
@@ -105,6 +106,7 @@ function requestInput(
 			notes,
 		}),
 		notes: notes.length,
+		ids: notes.map((note) => note.id),
 	};
 }
 
@@ -280,6 +282,7 @@ export async function writeChangeSet(
 				input.modelName,
 				input.today,
 				input.request?.text,
+				request.ids,
 			);
 			if (!saved.ok) return saved;
 			return { ok: true, spentUsd: spent };
