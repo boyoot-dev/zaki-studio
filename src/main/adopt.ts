@@ -1,6 +1,6 @@
 // Adopting an existing curriculum (task 153): the author picks the materials folder
 // (`resources/<curriculum>/`), the Studio finds the work folder beside it (`../_work`) and
-// asks for the built-in curriculum folder (`app/content/curriculum/<id>/`), then writes only
+// asks for the curriculum folder built from it (curriculum.json and the grade files), then writes only
 // `curriculum.json` and `.studio/` into the materials folder. Nothing is moved, renamed or
 // re-read, and the work and curriculum folders are read only: they are never written here.
 //

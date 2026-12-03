@@ -1,7 +1,7 @@
 // The subjects the Studio offers in the wizard: Mr. Zaki's fixed list
-// (app/content/curriculum/subjects.json), which is read at build time through the virtual
-// module in scripts/subjects.ts, so a subject added to the app shows up here without a copy
-// to keep in step. Only what the Studio shows is typed here.
+// (src/shared/format/subjects.json), which is read at build time through the virtual
+// module in scripts/subjects.ts, so a subject added to the format shows up here without a
+// copy to keep in step. Only what the Studio shows is typed here.
 
 import type { SubjectLabel } from "./project.ts";
 

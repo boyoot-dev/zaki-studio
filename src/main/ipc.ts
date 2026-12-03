@@ -606,15 +606,8 @@ export function registerIpc(): void {
 		// reason to name it, and the main process reads it once here.
 		const curriculum = await pickFolder({
 			title: "Choose the curriculum built from this material",
-			detail:
-				"The folder with curriculum.json and the grade files, for example app/content/curriculum/kestrel.",
-			defaultPath: join(
-				dirname(dirname(materials)),
-				"app",
-				"content",
-				"curriculum",
-				basename(materials),
-			),
+			detail: "The folder with curriculum.json and the grade files.",
+			defaultPath: dirname(materials),
 			create: false,
 		});
 		if (curriculum === null) return { ok: false, code: "cancelled" };
