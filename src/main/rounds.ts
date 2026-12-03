@@ -360,6 +360,9 @@ export function answerRound(input: {
 			"job",
 			"Claude or Gemini in the browser",
 			input.today,
+			undefined,
+			// The period's files the rounds were made from (task 268).
+			rows.map((row) => row.id),
 		);
 		if (!saved.ok)
 			return {

@@ -786,7 +786,7 @@ function ExamSet({
 	);
 	return (
 		<section className="notes-actions">
-			<header className="new-head">
+			<header className="new-head change-head">
 				<div>
 					<h3>
 						<span className="chip">{say("changes.exams")}</span> ·{" "}
@@ -1013,6 +1013,11 @@ export function Changes({
 	// The one action running now ("prepare", "collect:<job>", "accept:<set>|unit:2", …), so its
 	// button reads "Collecting…" or "Saving…" and the others wait (task 240).
 	const [busy, setBusy] = useState<string | null>(null);
+	// How far "accept all proposals" is (task 268): which one of how many, while it runs.
+	const [accepting, setAccepting] = useState<{
+		done: number;
+		total: number;
+	} | null>(null);
 	const [examCollected, setExamCollected] = useState<ChangesCollected | null>(
 		null,
 	);
@@ -1295,6 +1300,61 @@ export function Changes({
 		await load();
 	};
 
+	/** A set's course in a message: "Grade 7 · Science · Block 3", or just the course for exams. */
+	const courseLabel = (set: ChangeReview) => {
+		const course = `${gradeLabel(lang, set.grade)} · ${subjectName(set, lang)}`;
+		return set.kind === "exams"
+			? course
+			: `${course} · ${periodName(project.periods, set.period, lang)}`;
+	};
+
+	/**
+	 * Accepts every waiting proposal, one after another, through the same main-process calls the
+	 * cards use (task 268). A failure stops it: the rest stay pending, and the message names the
+	 * course and the reason the card would show. The list is read again at the end.
+	 */
+	const acceptEverything = async () => {
+		const total = sets.length;
+		if (!window.confirm(say("changes.acceptEveryConfirm", { n: total })))
+			return;
+		try {
+			for (const [index, set] of sets.entries()) {
+				setAccepting({ done: index + 1, total });
+				const answer =
+					set.kind === "exams"
+						? await window.studio.acceptExams(
+								root,
+								set.grade,
+								set.subject,
+								set.language,
+							)
+						: await window.studio.acceptChanges(
+								root,
+								set.grade,
+								set.subject,
+								set.language,
+								set.period,
+							);
+				if (!answer.ok) {
+					onNotify(
+						say("changes.acceptEveryFailed", {
+							name: courseLabel(set),
+							reason: failureText(lang, answer),
+						}),
+					);
+					await load();
+					onChanged();
+					return;
+				}
+			}
+			onNotify(say("changes.acceptedEvery", { n: total }));
+			await load();
+			onChanged();
+		} finally {
+			setAccepting(null);
+		}
+	};
+
 	const deleteSet = async (set: ChangeReview) => {
 		const answer = await window.studio.deleteChanges(
 			root,
@@ -1375,6 +1435,25 @@ export function Changes({
 
 			<section>
 				<h3>{say("changes.waiting")}</h3>
+				{/* One press for every proposal, when there is more than one: the owner's 30
+				    courses meant 30 presses (task 268). */}
+				{sets.length >= 2 && (
+					<div className="notes-row">
+						<button
+							type="button"
+							className="btn"
+							disabled={busy !== null}
+							onClick={() => void busily("accept:every", acceptEverything)}
+						>
+							{accepting === null
+								? say("changes.acceptEvery", { n: sets.length })
+								: say("changes.accepting", {
+										done: accepting.done,
+										total: accepting.total,
+									})}
+						</button>
+					</div>
+				)}
 				{sets.length === 0 ? (
 					<p className="muted">{say("changes.none")}</p>
 				) : (
@@ -1406,7 +1485,7 @@ export function Changes({
 							/>
 						) : (
 							<section key={set.key} className="notes-actions">
-								<header className="new-head">
+								<header className="new-head change-head">
 									<div>
 										<h3 dir="auto">
 											{gradeLabel(lang, set.grade)} · {subjectName(set, lang)} ·{" "}
@@ -1424,12 +1503,6 @@ export function Changes({
 											<p className="asked" dir="auto">
 												{say("ask.youAsked", { text: set.request })}
 											</p>
-										)}
-										{set.coverage !== undefined && (
-											<CoverageLine
-												coverage={set.coverage}
-												onOpenFile={onOpenFile}
-											/>
 										)}
 									</div>
 									<div className="notes-row">
@@ -1459,6 +1532,14 @@ export function Changes({
 										</button>
 									</div>
 								</header>
+								{/* Below the header, full width: a long list of unused pages no longer
+								    pushes the buttons down (task 268). */}
+								{set.coverage !== undefined && (
+									<CoverageLine
+										coverage={set.coverage}
+										onOpenFile={onOpenFile}
+									/>
+								)}
 								{set.units.map((review) => (
 									<UnitPair
 										key={review.number}

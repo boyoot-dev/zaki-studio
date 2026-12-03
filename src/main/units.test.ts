@@ -252,6 +252,8 @@ describe("the request one change set makes", () => {
 			source: "key",
 			model: "anthropic/claude-sonnet-5.5",
 		});
+		// The one note the request carried: the file the set was built from (task 268).
+		expect(stored?.files).toEqual([ID]);
 		// The model still has the old title: accepting is the author's decision.
 		expect(
 			readFileSync(

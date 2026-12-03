@@ -429,6 +429,8 @@ describe("collecting a units job", () => {
 			period: "block-3",
 		});
 		expect(sets.sets[0]?.units[0]?.proposed.title).toBe("Breathing");
+		// The set remembers the note its course folder carried: the file it was built from.
+		expect(readStored(project, TARGET)?.files).toEqual([ID]);
 
 		const second = collectUnitsJob({
 			root: project,
@@ -535,6 +537,73 @@ describe("collecting a units job", () => {
 			today: TODAY,
 		});
 		expect(got).toEqual({ ok: false, code: "unreadable" });
+	});
+});
+
+describe("the files a proposal was built from (task 268)", () => {
+	/** A page long enough to count as text: TEXT_PAGE_CHARS is 200. */
+	const TEXT = "The lungs take oxygen from the air. ".repeat(12);
+
+	/** Writes the period's two made-up files, both with pages of real text. */
+	function pages(): void {
+		writeFiles(project, [row(ID), row(OTHER)]);
+		writeTextFile(
+			project,
+			ID,
+			`# Grade 7/Science/${ID}.pdf\n\n## Page 6\n\n${TEXT}\n\n## Page 7\n\n${TEXT}\n`,
+		);
+		writeTextFile(
+			project,
+			OTHER,
+			`# Grade 7/Science/${OTHER}.pdf\n\n## Page 1\n\n${TEXT}\n`,
+		);
+	}
+
+	/** Saves the made-up set for block 3, built from `builtFrom` when it is given. */
+	function save(builtFrom?: readonly string[]): void {
+		const saved = saveChangeSet(
+			project,
+			model(),
+			[row(ID), row(OTHER)],
+			TARGET,
+			changeSet(),
+			"job",
+			"a made-up model",
+			TODAY,
+			undefined,
+			builtFrom,
+		);
+		if (!saved.ok) throw new Error(`the set was not saved: ${saved.code}`);
+	}
+
+	/** The coverage the review shows of the one set. */
+	function shown() {
+		const sets = readChangeSets(project, model(), [row(ID), row(OTHER)]);
+		if (!sets.ok) throw new Error("the sets were not read");
+		const got = sets.sets[0]?.coverage;
+		if (got === undefined) throw new Error("the set has no coverage");
+		return got;
+	}
+
+	it("counts only the notes the set was built from", () => {
+		pages();
+		save([ID]);
+		const got = shown();
+		// The set cites page 6 of ID only; page 7 of ID is its own unused page.
+		expect(got.total).toBe(2);
+		expect(got.used).toBe(1);
+		expect(got.unused.map((file) => file.id)).toEqual([ID]);
+	});
+
+	it("counts the whole course and period for a set stored before this task", () => {
+		pages();
+		save();
+		const got = shown();
+		expect(got.total).toBe(3);
+		expect(got.used).toBe(1);
+		expect(got.unused.map((file) => file.id).sort()).toEqual(
+			[ID, OTHER].sort(),
+		);
 	});
 });
 
