@@ -145,7 +145,7 @@ resources/      the icon the window and the installer show, the rules the model 
 
 `src/shared/format/` is the reference reader of the bundle format (`bundle.ts`, `grades.ts`,
 `web-address.ts` and the subject list) and of the `.zaki` file that carries a bundle
-(`container.ts`, since format-2.1.0): a zip with `manifest.json` and `bundle.json`. It reads format version 1, the only version since 2026-11 (task 224). This
+(`container.ts`, task 212, defined in `standard/SPEC.md` §11): a zip with `manifest.json` and `bundle.json`. It reads format version 1, the only version since 2026-11 (task 224). This
 repository is its home. Apps that read bundles, such as Mr. Zaki, copy these files byte for
 byte from a tagged commit here, so the Studio and the apps can never disagree about what a
 valid file is. Change them here, never in a copy.

@@ -19,7 +19,9 @@ without the original code.
 ## The files
 
 - **[SPEC.md](SPEC.md)**: the format. A stranger can write a valid bundle, or a
-  reader for it, from this document alone. This is the normative text.
+  reader for it, from this document alone. This is the normative text. Bundles
+  are handed around inside a `.zaki` file, a zip holding `manifest.json` and
+  `bundle.json`; §11 defines it.
 - **[schema/bundle-v1.schema.json](schema/bundle-v1.schema.json)**: a JSON
   Schema (draft 2020-12) for the format: the shapes, types, required fields
   and limits.

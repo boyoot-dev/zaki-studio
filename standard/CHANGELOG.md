@@ -1,5 +1,14 @@
 # Changelog
 
+## Version 1, 2026-12: the `.zaki` file is written down
+
+§11 now defines the curriculum file that carries a bundle: a zip with
+`manifest.json` and `bundle.json`, its limits, and how a reader checks it. The
+Studio and Mr. Zaki have read and written this file since 2026-11; until now
+only the reference code described it. Nothing a reader accepts or refuses has
+changed, so the bundle stays at `formatVersion` 1 and the container at
+version 1.
+
 ## Version 1 (2026-11): the first public version
 
 The format starts again at version 1. The drafts published earlier in 2026 (as

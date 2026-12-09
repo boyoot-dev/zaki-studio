@@ -29,7 +29,14 @@ The bundle carries structure, not presentation. It says what is taught, in what
 order, and how the exams are set. It does not carry images, audio, video, or
 links to outside material.
 
+A bundle travels between people and apps inside a **curriculum file**, a zip
+with the extension `.zaki` that holds the bundle and a small manifest (§11).
+Sections 2 to 10 are about the bundle text; §11 is about the file around it.
+
 ## 2. The file
+
+This section is about the bundle text, the `bundle.json` inside a `.zaki` file
+(§11).
 
 - A bundle file is **JSON**, encoded as **UTF-8**.
 - The file is at most **20,000,000 characters** of decoded text. A reader
@@ -616,6 +623,10 @@ A writer is any program that produces bundles. A conforming writer:
 - **MUST NOT** put a web address, or a forbidden character, in any text.
 - **MUST** write every text already normalised to NFC and trimmed (§3).
 - **SHOULD** check its own output with a validating reader before export.
+- **MUST** hand the bundle to others as a `.zaki` file that follows §11.
+
+A reader that takes curriculum files from people **MUST** read them as §11
+says, and then check the bundle inside as above.
 
 A reader and a writer that both conform interoperate on any valid file.
 
@@ -641,6 +652,10 @@ schema, published together):
 - A change to the meaning of any field, or to the defaults.
 - A change to what a valid bundle is, in either direction.
 
+The `.zaki` file around a bundle has its own version, the manifest's
+`container` (§11). It changes only when the file around the bundle changes,
+and the bundle's `formatVersion` changes only when the bundle does.
+
 A reader **MUST NOT** accept a `formatVersion` it does not know. A reader of
 this standard accepts `formatVersion` 1. The drafts before it (published in
 2026 as versions 1 and 2, with the teaching language taken from the subject id
@@ -661,7 +676,8 @@ trimmed text (§3.3), and the whole-file limit counts them too.
 
 | What | Limit |
 |---|---|
-| Whole file | 20,000,000 characters |
+| `.zaki` file (§11) | 26,214,400 bytes (25 MiB); at most 50 entries; one entry at most 80,000,000 bytes inflated; `manifest.json` at most 65,536 bytes |
+| Bundle text, whole | 20,000,000 characters |
 | Bundle `version` | 1–1,000,000 |
 | Courses per file | 1–400 |
 | Periods per tree | at most 60, at most 3 levels deep |
@@ -691,3 +707,85 @@ trimmed text (§3.3), and the whole-file limit counts them too.
 | `words` | both 0–5,000 |
 | `answerWords` | both 0–5,000; the first no larger than the second |
 | Reading, pause and check times | 0–600 seconds |
+
+## 11. The curriculum file (`.zaki`)
+
+A bundle is handed from one person or app to another as a **curriculum file**:
+a zip archive whose name ends in `.zaki`. The bundle inside is the JSON text
+§2 to §10 describe, unchanged. The zip makes the file smaller, makes it plain
+that it is not a text to edit by hand, and leaves room for more parts in a
+later container version (a cover, pictures, a signature). A reader **MUST**
+treat a `.zaki` file as untrusted input (§5), and checks it in the order
+below before it inflates anything it does not need.
+
+### 11.1 The zip
+
+The file is a zip archive as defined in PKWARE's APPNOTE.TXT, with these
+restrictions:
+
+- At most **26,214,400 bytes** (25 MiB). A reader **MUST** refuse a larger
+  file before reading it as a zip.
+- One disk: the end-of-central-directory record's disk numbers are 0. No
+  ZIP64 records or values (no count of 0xFFFF, no size or offset of
+  0xFFFFFFFF), and no encrypted entry.
+- At most **50 entries** in the central directory.
+- Each entry is stored (method 0) or deflated (method 8). A reader **MUST**
+  refuse a file whose `manifest.json` or bundle entry uses another method.
+- Every entry name in the central directory is UTF-8, 1 to 255 characters,
+  relative (it does not start with `/` or a drive letter such as `C:`), and
+  has no `\`, no control character and no `..` path part. No two entries have
+  the same name. A reader **MUST** refuse the whole file if **any** entry,
+  including one it would not read, breaks these rules.
+- A reader takes each entry's size, CRC-32 and offset from the **central
+  directory**, finds the entry's local header there, and **MUST** refuse the
+  file if the header is missing, the data runs past the end of the file, the
+  inflated size differs from the central directory's, or the CRC-32 does not
+  match. A reader **MUST** refuse an entry whose stated inflated size is over
+  **80,000,000 bytes** (the bundle's own limit, §2), and **MUST** stop
+  inflating once an entry passes its stated size.
+
+### 11.2 The manifest
+
+The zip holds an entry named `manifest.json`: a JSON object in UTF-8, at most
+**65,536 bytes** inflated, with these fields:
+
+| Field | Type | Rule | Meaning |
+|---|---|---|---|
+| `format` | string | exactly `mr-zaki-curriculum` | What the file is. |
+| `container` | integer | 1 or more | The container version. This document defines container version **1**. |
+| `bundle` | string | an entry name that follows the rules of §11.1 | The entry that holds the bundle. A writer of version 1 writes `bundle.json`. |
+
+A reader:
+
+- **MUST** refuse a file that has no `manifest.json`, whose manifest is not a
+  JSON object, or whose `format` is anything else.
+- **MUST** refuse a `container` that is not a whole number of at least 1, and
+  **MUST** refuse a `container` above the highest version it knows, telling
+  the user that the file was made by a newer tool.
+- **MUST** ignore manifest fields it does not know, and zip entries other than
+  `manifest.json` and the one `bundle` names. Unlike the bundle (§2), the
+  container is open to additions, so that a later container version can add
+  parts an older reader skips.
+- **MUST** refuse a file in which the entry `bundle` names is missing or is
+  not UTF-8 text.
+- Then reads that text as a bundle under §2 to §10. A file that passes §11
+  but holds an invalid bundle is refused like any invalid bundle.
+
+### 11.3 Writing a `.zaki` file
+
+A writer of container version 1:
+
+- **MUST** write exactly two entries, `manifest.json` first and then
+  `bundle.json`, both deflated (method 8), with the UTF-8 name flag
+  (general-purpose bit 11) set.
+- **MUST** write the manifest as
+  `{"format": "mr-zaki-curriculum", "container": 1, "bundle": "bundle.json"}`
+  (the Studio writes it with tab indentation and a final line break; the
+  layout of the JSON does not matter to a reader).
+- **MUST NOT** start either entry with a byte-order mark.
+- **SHOULD** give every entry the same fixed date (the Studio uses
+  1980-01-01 00:00), so that the same bundle always makes the same bytes.
+- **MUST** name the file with the extension `.zaki`.
+
+The reference reader and writer are `readZaki` and `writeZaki` in
+`src/shared/format/container.ts` of this repository.
