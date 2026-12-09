@@ -768,6 +768,8 @@ A reader:
   parts an older reader skips.
 - **MUST** refuse a file in which the entry `bundle` names is missing or is
   not UTF-8 text.
+- **MUST** decode both entries without dropping a byte-order mark, so that a
+  manifest or a bundle that starts with one is refused (§2).
 - Then reads that text as a bundle under §2 to §10. A file that passes §11
   but holds an invalid bundle is refused like any invalid bundle.
 

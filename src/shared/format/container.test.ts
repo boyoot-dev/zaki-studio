@@ -243,4 +243,19 @@ describe("the .zaki container", () => {
 		]);
 		expect(await refusal(bytes)).toBe("notText");
 	});
+
+	it("keeps a byte-order mark, so the bundle reader refuses it as SPEC §2 says", async () => {
+		const bom = new Uint8Array([0xef, 0xbb, 0xbf]);
+		const withBom = (data: Uint8Array) => new Uint8Array([...bom, ...data]);
+		const bundle = storedZip([
+			{ name: "manifest.json", data: manifest() },
+			{ name: "bundle.json", data: withBom(enc.encode("{}")) },
+		]);
+		expect(await readZaki(bundle, inflate)).toEqual({ ok: true, text: "﻿{}" });
+		const head = storedZip([
+			{ name: "manifest.json", data: withBom(manifest()) },
+			{ name: "bundle.json", data: enc.encode("{}") },
+		]);
+		expect(await refusal(head)).toBe("badManifest");
+	});
 });

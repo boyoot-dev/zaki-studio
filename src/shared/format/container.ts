@@ -11,6 +11,9 @@
 // only the two entries it needs, and checks each one's CRC-32. Entries it doesn't know are
 // ignored, so a later container version can add files that this reader skips. The writer
 // gives every entry the same fixed date, so the same bundle always makes the same bytes.
+// Both entries are decoded with ignoreBOM, which keeps a byte-order mark in the text: a plain
+// TextDecoder drops it silently, and a .zaki file then passed a bundle SPEC §2 refuses (found
+// 2026-12-09). JSON.parse refuses the mark, so the manifest or the bundle is refused.
 
 /** The extension of a curriculum file. */
 export const ZAKI_EXTENSION = ".zaki";
@@ -296,7 +299,7 @@ export async function readZaki(
 	let manifest: unknown;
 	try {
 		manifest = JSON.parse(
-			new TextDecoder("utf-8", { fatal: true }).decode(manifestBytes.value),
+			new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(manifestBytes.value),
 		);
 	} catch {
 		return refuse("badManifest");
@@ -318,7 +321,7 @@ export async function readZaki(
 	try {
 		return {
 			ok: true,
-			text: new TextDecoder("utf-8", { fatal: true }).decode(bundleBytes.value),
+			text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bundleBytes.value),
 		};
 	} catch {
 		return refuse("notText");
