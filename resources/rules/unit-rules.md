@@ -12,8 +12,16 @@ Write only a change set (JSON, the format below), nothing else.
   sheets, in the sheets' order and with their titles.
   If the course has no unit in this period yet (a new course or an empty block), number
   the units from the sheets, in the sheets' order.
-- Skills: what the child should be able to do, one line each, the sheet's learning
-  outcomes where it states them (with their codes in "code").
+- Skills: when the notes give a lesson's learning outcomes, write one skill for each
+  outcome, in the sheet's order. Keep its code in "code" and its wording as close as the
+  note gives it, in the subject's teaching language. Never merge two outcomes into one
+  skill, never drop one and never add a skill the sheet doesn't state. At most 20 skills
+  for each lesson: if a lesson states more than 20, keep the first 20 and add one
+  "decide": false open question that names how many were left out. When the sheets state
+  no outcomes for a lesson, write the skills as today: what the child should be able to
+  do, one line each. If an outcome belongs to a whole unit or topic and not to one
+  lesson, put it in the lesson that teaches it; if no single lesson teaches it, put it in
+  the first lesson of that topic.
 - Facts: what the child must know for the lesson, each one short, complete and
   correct on its own (a definition with its exact wording, a rule, a formula, a method,
   an example the sheet uses), at most 25 per lesson and 400 characters each, in the
