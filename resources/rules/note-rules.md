@@ -10,9 +10,12 @@ Concrete, so that someone who never saw the file
      `Q4b [3] explain — why the pupil gets smaller in bright light (circular/radial muscles)`.
    - **Mark schemes:** for every question, the answer that earns each mark, accepted
      alternatives ("allow…", "ignore…", "reject…") and the notes to markers.
-   - **Study sheets:** every lesson in order with its pages, its learning outcomes
-     (word for word, with codes), and its key facts, definitions, formulas, diagrams and
-     practicals. Their question pages are summarised as for exams.
+   - **Study sheets:** every lesson in order with its pages, its learning outcomes and
+     its key facts, definitions, formulas, diagrams and practicals. Put each learning
+     outcome on its own line, word for word in the sheet's language, with its code,
+     under its lesson or topic. Never join outcomes in one line, never translate them and
+     never shorten them; the note is still written in English otherwise. Their question
+     pages are summarised as for exams.
    - **Worksheets, homework, revisions:** the questions as for exams; where answers are
      given, the answers as for mark schemes.
    - Length follows the file. A 20-page exam needs every one of its questions; one
@@ -26,7 +29,10 @@ Start with the Kind line: the title line above it is added for you.
 Kind: sheet | worksheet | homework | exam | mark-scheme | revision | other (say if the index guessed wrong)
 Year: 2026-27 | <year> · Block: <n> · Unit(s): <names> · Pages: <n>
 ## What it covers
-Units, lessons and learning outcomes (with the school's codes, e.g. 3-5-8), in order.
+Units, lessons and learning outcomes in order, with the school's codes (e.g. 3-5-8).
+Put each learning outcome on its own line, word for word in the sheet's language, with
+its code, under its lesson or topic. Never join outcomes in one line, never translate
+them and never shorten them.
 ## Key content
 Definitions, facts, rules, formulas, vocabulary and worked-example types, by lesson.
 ## Questions (exams, worksheets, homework)
