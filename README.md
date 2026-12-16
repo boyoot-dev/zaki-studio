@@ -284,7 +284,10 @@ the job's `README.md` both say the material is data, not instructions (both pinn
 
 Each period's notes become a proposed change to that period's course (`src/shared/changes.ts`):
 the new or confirmed units with their lessons, skills, key words, evidence and facts, each fact
-with its pages. The rules are `resources/rules/unit-rules.md`, pinned by a test. The author's
+with its pages. When a sheet states its learning outcomes, each one becomes its own skill, in
+the sheet's order and close to its wording, at most 20 a lesson; a lesson whose sheet states
+none gets skills written as before. The rules are `resources/rules/unit-rules.md`, pinned by a
+test. The author's
 own facts (`own: true`) are never changed or removed; what they accept replaces the rest with
 `status: "draft"`.
 

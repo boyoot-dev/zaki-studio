@@ -28,6 +28,7 @@ import { writeUnitsFolder } from "../src/main/unitfolder.ts";
 import { rowCourse } from "../src/shared/convert.ts";
 import { jobNameOf } from "../src/shared/job.ts";
 import type { FileRow, ModelCourse, ModelFact } from "../src/shared/model.ts";
+import { courseFile } from "../src/shared/model.ts";
 import {
 	changeName,
 	courseJson,
@@ -73,7 +74,7 @@ function parse(args: readonly string[]): Trial | string {
 		work === ""
 	)
 		return "usage: npm run units-trial -- <project folder> <grade> <subject> <period> --out <folder> --work <folder>";
-	// An old id (`chemistry-ar`) names its language; a plain subject is taken as English.
+	// An id with a language (`social-studies-ar`) names it; a plain subject is taken as English.
 	const course = rowCourse(subject, undefined);
 	const target = {
 		grade: Number(grade),
@@ -102,12 +103,14 @@ function json<T>(path: string): T | null {
 
 /** The course file the model keeps, as the app wrote it. */
 function courseOf(project: string, target: Target): ModelCourse | null {
+	// Named with the course's language since the course reset (`grade-3-social-studies-ar.json`,
+	// found 2026-12-16: the old name made every trial say "no course file").
 	return json<ModelCourse>(
 		join(
 			project,
 			".studio",
 			"model",
-			`grade-${target.grade}-${target.subject}.json`,
+			courseFile(target.grade, target.subject, target.language),
 		),
 	);
 }
