@@ -13,6 +13,7 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
+import { cpus } from "node:os";
 import { basename, dirname, join } from "node:path";
 import subjects from "virtual:subjects";
 import {
@@ -59,6 +60,7 @@ import type {
 	NotesState,
 	NotesWritten,
 	NoteText,
+	OcrSettingsView,
 	ProjectOpen,
 	RecentProject,
 	RequestCost,
@@ -189,7 +191,8 @@ import {
 	writeNoteSettings,
 	writeNotes,
 } from "./notes.ts";
-import { ocrEngine } from "./ocr.ts";
+import { ocrEngine, ocrMaxWorkers, ocrPoolSize } from "./ocr.ts";
+import { readOcrSettings, writeOcrSettings } from "./ocr-settings.ts";
 import { modelInfo, testKey } from "./openrouter.ts";
 import { openRenderer } from "./render.ts";
 import {
@@ -1067,12 +1070,17 @@ export function registerIpc(): void {
 		scanning.add(senderId);
 		stopped.set(senderId, false);
 		const renderer = openRenderer();
-		const ocr = ocrEngine(studioRoot());
+		const atOnce = ocrPoolSize(
+			cpus().length,
+			readOcrSettings(userData()).workers,
+		);
+		const ocr = ocrEngine(studioRoot(), atOnce);
 		try {
 			const outcome = await scanProject(where, {
 				studioRoot: studioRoot(),
 				render: (bytes, page) => renderer.render(bytes, page),
 				ocr,
+				ocrAtOnce: atOnce,
 			});
 			return outcome.ok;
 		} finally {
@@ -1702,12 +1710,17 @@ export function registerIpc(): void {
 			stopped.set(sender.id, false);
 			// The hidden reader and the OCR workers belong to this scan, and go with it.
 			const renderer = openRenderer();
-			const ocr = ocrEngine(studioRoot());
+			const atOnce = ocrPoolSize(
+				cpus().length,
+				readOcrSettings(userData()).workers,
+			);
+			const ocr = ocrEngine(studioRoot(), atOnce);
 			try {
 				const outcome = await scanProject(where, {
 					studioRoot: studioRoot(),
 					render: (bytes, page) => renderer.render(bytes, page),
 					ocr,
+					ocrAtOnce: atOnce,
 					cancelled: () => stopped.get(sender.id) === true,
 					onProgress: (progress) => {
 						if (!sender.isDestroyed())
@@ -2000,6 +2013,23 @@ export function registerIpc(): void {
 		return choice === null
 			? { ok: false, code: "invalidName" }
 			: { ok: true, choice };
+	});
+
+	// How many picture pages a scan reads at once (task 350), kept per computer.
+	ipcMain.handle("studio:ocrSettings", (): OcrSettingsView => {
+		const cores = cpus().length;
+		return {
+			workers: readOcrSettings(userData()).workers,
+			automatic: ocrPoolSize(cores),
+			max: ocrMaxWorkers(cores),
+		};
+	});
+
+	ipcMain.handle("studio:saveOcrSettings", (_event, workers: unknown): Done => {
+		const settings = writeOcrSettings(userData(), workers);
+		return settings === null
+			? { ok: false, code: "invalidName" }
+			: { ok: true };
 	});
 
 	ipcMain.handle("studio:clearKey", (): Done => {

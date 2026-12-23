@@ -63,6 +63,8 @@ export type ScanOptions = {
 	render?: (bytes: Uint8Array, page: number) => Promise<Uint8Array>;
 	/** Reads a page's picture: Tesseract's pool in the app, a stub in a test. */
 	ocr?: { text(png: Uint8Array, langs: string): Promise<string> };
+	/** How many pages a file may read at once; 1 unless the app sets the author's choice. */
+	ocrAtOnce?: number;
 };
 
 /** What a scan gives back: everything new, the register as it now stands, and whether it ended. */
@@ -256,6 +258,11 @@ export async function scanProject(
 	const texts = new Texts(root);
 	const missing = new Set<string>();
 	const left: { id: string; pages: number[] }[] = [];
+	const wanted = options.ocrAtOnce;
+	const atOnce =
+		wanted !== undefined && Number.isFinite(wanted)
+			? Math.max(1, Math.floor(wanted))
+			: 1;
 	let done = 0;
 	let stopped = false;
 
@@ -274,6 +281,8 @@ export async function scanProject(
 		if (row === undefined) continue;
 		const drawn = drawnPages(join(root, PAGES_DIR, fileId));
 		const owedPages: number[] = [];
+		// The pages of this file being read right now: at most `atOnce` of them.
+		const inFlight = new Set<Promise<void>>();
 		for (const [index, page] of pages.entries()) {
 			if (options.cancelled?.() === true) {
 				stopped = true;
@@ -312,22 +321,35 @@ export async function scanProject(
 				continue;
 			}
 			report("ocr");
-			try {
-				const png = new Uint8Array(readFileSync(path));
-				const reading = await options.ocr.text(png, langs);
-				writeFileSync(
-					readingPath(root, fileId, page),
-					`${reading.trim()}\n`,
-					"utf8",
-				);
-				texts.merge(fileId, page);
-			} catch {
-				owedPages.push(page);
-				continue;
-			}
-			done += 1;
+			const ocr = options.ocr;
+			const reading = (async () => {
+				try {
+					const png = new Uint8Array(readFileSync(path));
+					const got = await ocr.text(png, langs);
+					writeFileSync(
+						readingPath(root, fileId, page),
+						`${got.trim()}\n`,
+						"utf8",
+					);
+					texts.merge(fileId, page);
+					done += 1;
+				} catch {
+					owedPages.push(page);
+				}
+			})();
+			inFlight.add(reading);
+			void reading.then(() => {
+				inFlight.delete(reading);
+			});
+			// Keep at most `atOnce` pages reading; wait for any one to finish before the next.
+			while (inFlight.size >= atOnce) await Promise.race(inFlight);
 		}
-		if (owedPages.length > 0) left.push({ id: fileId, pages: owedPages });
+		// A file's pages in work finish and are kept before the file is left, even on a stop.
+		await Promise.all([...inFlight]);
+		if (owedPages.length > 0) {
+			owedPages.sort((a, b) => a - b);
+			left.push({ id: fileId, pages: owedPages });
+		}
 		if (stopped) break;
 	}
 	writePending(root, left);

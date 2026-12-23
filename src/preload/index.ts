@@ -198,6 +198,9 @@ const api: StudioApi = {
 		ipcRenderer.invoke("studio:answerRequest", root, request, answer),
 	aiState: () => ipcRenderer.invoke("studio:aiState"),
 	saveAi: (choice) => ipcRenderer.invoke("studio:saveAi", choice),
+	ocrSettings: () => ipcRenderer.invoke("studio:ocrSettings"),
+	saveOcrSettings: (workers) =>
+		ipcRenderer.invoke("studio:saveOcrSettings", workers),
 	saveKey: (key) => ipcRenderer.invoke("studio:saveKey", key),
 	clearKey: () => ipcRenderer.invoke("studio:clearKey"),
 	testKey: () => ipcRenderer.invoke("studio:testKey"),

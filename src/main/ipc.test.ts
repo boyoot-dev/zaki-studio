@@ -223,6 +223,26 @@ describe("how the author uses AI (task 244)", () => {
 	});
 });
 
+describe("the OCR workers setting (task 350)", () => {
+	it("reports the automatic count and limit, keeps a choice, and refuses a bad one", async () => {
+		const initial = await ask("studio:ocrSettings");
+		expect(initial).toEqual({
+			workers: null,
+			automatic: expect.any(Number),
+			max: expect.any(Number),
+		});
+		expect(await ask("studio:saveOcrSettings", 6)).toEqual({ ok: true });
+		expect(await ask("studio:ocrSettings")).toMatchObject({ workers: 6 });
+		expect(await ask("studio:saveOcrSettings", 0)).toEqual({
+			ok: false,
+			code: "invalidName",
+		});
+		expect(await ask("studio:ocrSettings")).toMatchObject({ workers: 6 });
+		expect(await ask("studio:saveOcrSettings", null)).toEqual({ ok: true });
+		expect(await ask("studio:ocrSettings")).toMatchObject({ workers: null });
+	});
+});
+
 describe("the key on the IPC surface", () => {
 	it("is saved once, and the page only learns whether one is set", async () => {
 		expect(await ask("studio:saveKey", KEY)).toEqual({ ok: true });

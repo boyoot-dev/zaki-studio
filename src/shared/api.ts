@@ -336,6 +336,13 @@ export type AiState = {
 /** What keeping a choice gives. */
 export type AiSaved = { ok: true; choice: AiChoice } | Failure;
 
+/** The OCR setting and this computer's limits, for the Settings screen (task 350). */
+export type OcrSettingsView = {
+	workers: number | null;
+	automatic: number;
+	max: number;
+};
+
 /** What "Build from my book" shows before it starts (task 246). */
 export type BookPlanView =
 	| {
@@ -800,6 +807,10 @@ export type StudioApi = {
 	aiState(): Promise<AiState>;
 	/** Keeps how the author uses AI (task 244). */
 	saveAi(choice: AiChoice): Promise<AiSaved>;
+	/** How many picture pages a scan reads at once on this computer, and its limits (task 350). */
+	ocrSettings(): Promise<OcrSettingsView>;
+	/** Keeps how many picture pages a scan reads at once (task 350). */
+	saveOcrSettings(workers: number | null): Promise<Done>;
 	/** Keeps the OpenRouter key in safeStorage; the page only learns that it was kept. */
 	saveKey(key: string): Promise<Done>;
 	/** Forgets the key on this computer. */

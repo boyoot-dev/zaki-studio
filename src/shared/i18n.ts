@@ -57,6 +57,12 @@ const en = {
 	"ai.openSettings": "Open Settings",
 	"ai.notesStep": "Reading your files (notes)",
 	"ai.unitsStep": "Units and exams",
+	// Settings: reading picture pages with OCR (task 350).
+	"ocr.title": "Reading picture pages",
+	"ocr.workers": "Pages read at the same time",
+	"ocr.auto": "Automatic ({n})",
+	"ocr.hint":
+		"More pages at once finish a scan sooner, but use more of the computer and more memory (a few hundred MB each). A change applies to the next scan.",
 	"cost.cents": "about {usd} ({n:cent})",
 	"cost.dollars": "about {usd}",
 
@@ -784,6 +790,11 @@ const ar: Record<TextKey, string> = {
 	"ai.openSettings": "افتح الإعدادات",
 	"ai.notesStep": "قراءة ملفاتك (الملاحظات)",
 	"ai.unitsStep": "الوحدات والامتحانات",
+	"ocr.title": "قراءة الصفحات المصوّرة",
+	"ocr.workers": "عدد الصفحات المقروءة في وقت واحد",
+	"ocr.auto": "تلقائي ({n})",
+	"ocr.hint":
+		"كلما زادت الصفحات في وقت واحد انتهى الفحص أسرع، لكنها تستخدم جزءًا أكبر من الحاسوب وذاكرة أكثر (بضع مئات من الميغابايت لكل صفحة). يسري التغيير على الفحص التالي.",
 	"cost.cents": "نحو {usd} دولار ({n:cent})",
 	"cost.dollars": "نحو {usd} دولار",
 	"book.build": "ابنِ المنهج من كتابي",

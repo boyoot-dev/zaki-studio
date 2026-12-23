@@ -11,6 +11,7 @@ import { describe, expect, it } from "vitest";
 import {
 	missingLangs,
 	ocrEngine,
+	ocrMaxWorkers,
 	ocrOptions,
 	ocrPoolSize,
 	ocrTextFile,
@@ -73,9 +74,21 @@ describe("the OCR options", () => {
 describe("the OCR pool", () => {
 	it("uses at most four workers, and leaves one core for the window", () => {
 		expect(ocrPoolSize(16)).toBe(4);
+		expect(ocrPoolSize(20)).toBe(4);
 		expect(ocrPoolSize(4)).toBe(3);
 		expect(ocrPoolSize(2)).toBe(1);
 		expect(ocrPoolSize(1)).toBe(1);
+	});
+
+	it("caps the chosen workers at the computer's limit, one core left and at most 16", () => {
+		expect(ocrMaxWorkers(20)).toBe(16);
+		expect(ocrMaxWorkers(4)).toBe(3);
+		expect(ocrMaxWorkers(1)).toBe(1);
+		expect(ocrPoolSize(20, 12)).toBe(12);
+		expect(ocrPoolSize(20, 99)).toBe(16);
+		expect(ocrPoolSize(4, 8)).toBe(3);
+		expect(ocrPoolSize(20, 0)).toBe(1);
+		expect(ocrPoolSize(20, 2.9)).toBe(2);
 	});
 
 	it("puts its workers away when it is closed", async () => {
