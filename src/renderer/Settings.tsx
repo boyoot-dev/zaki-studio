@@ -13,7 +13,7 @@ import {
 } from "react";
 
 import type { AiChoice } from "../shared/ai";
-import type { AiState } from "../shared/api";
+import type { AiState, OcrSettingsView } from "../shared/api";
 import type { JobTool } from "../shared/job";
 import { failureText } from "./App";
 import { useLang, useSay } from "./i18n";
@@ -358,8 +358,67 @@ function Settings({ onClose }: { onClose: () => void }) {
 						</button>
 					</section>
 				)}
+
+				<OcrSection onNotify={notify} />
 			</div>
 		</div>
+	);
+}
+
+/** How many picture pages a scan reads at once (task 350); choosing saves at once. */
+function OcrSection({ onNotify }: { onNotify: (text: string) => void }) {
+	const say = useSay();
+	const lang = useLang();
+	const [state, setState] = useState<OcrSettingsView | null>(null);
+
+	useEffect(() => {
+		let live = true;
+		void window.studio.ocrSettings().then((got) => {
+			if (live) setState(got);
+		});
+		return () => {
+			live = false;
+		};
+	}, []);
+
+	const choose = async (value: string) => {
+		const workers = value === "" ? null : Number(value);
+		const saved = await window.studio.saveOcrSettings(workers);
+		if (!saved.ok) {
+			onNotify(failureText(lang, saved));
+			return;
+		}
+		const next = await window.studio.ocrSettings();
+		setState(next);
+	};
+
+	return (
+		<section className="settings-step">
+			<h3>{say("ocr.title")}</h3>
+			{state !== null && (
+				<>
+					<label className="field">
+						<span className="field-label">{say("ocr.workers")}</span>
+						<select
+							value={state.workers === null ? "" : String(state.workers)}
+							onChange={(event) => void choose(event.target.value)}
+						>
+							<option value="">
+								{say("ocr.auto", { n: state.automatic })}
+							</option>
+							{Array.from({ length: state.max }, (_, index) => index + 1).map(
+								(number) => (
+									<option key={number} value={String(number)}>
+										{number}
+									</option>
+								),
+							)}
+						</select>
+					</label>
+					<p className="muted">{say("ocr.hint")}</p>
+				</>
+			)}
+		</section>
 	);
 }
 

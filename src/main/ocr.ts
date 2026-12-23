@@ -3,9 +3,11 @@
 // own folder: there is no download, no cache and no network call while a scan runs. The
 // language files are fetched once by `npm run tessdata`, which checks each one's SHA-256.
 //
-// A scan uses at most four workers (one core stays for the window), the same page segmentation
-// ocr.py passes (--psm 4), and the subject's teaching language plus English. Results are kept
-// as `<page>.ocr.txt` beside the picture, so a scan that is stopped continues where it stopped.
+// Workers are kept in a small pool. The number is the author's choice in Settings (task 350),
+// automatic by default: at most four, with one core left for the window, and never above
+// ocrMaxWorkers. Each scan uses the same page segmentation ocr.py passes (--psm 4), and the
+// subject's teaching language plus English. Results are kept as `<page>.ocr.txt` beside the
+// picture, so a scan that is stopped continues where it stopped.
 
 import { existsSync } from "node:fs";
 import { cpus } from "node:os";
@@ -40,8 +42,19 @@ export function missingLangs(studioRoot: string, langs: string): string[] {
 		);
 }
 
-/** The workers a scan uses: at most four, and one core left for the window. */
-export function ocrPoolSize(cores: number = cpus().length): number {
+/** The most workers this computer may use: one core stays for the window, and never above 16. */
+export function ocrMaxWorkers(cores: number = cpus().length): number {
+	return Math.max(1, Math.min(16, cores - 1));
+}
+
+/** The workers a scan uses: the author's choice, kept within 1 and ocrMaxWorkers, else automatic. */
+export function ocrPoolSize(
+	cores: number = cpus().length,
+	chosen: number | null = null,
+): number {
+	if (chosen !== null && Number.isFinite(chosen)) {
+		return Math.max(1, Math.min(ocrMaxWorkers(cores), Math.floor(chosen)));
+	}
 	return Math.max(1, Math.min(4, cores - 1));
 }
 

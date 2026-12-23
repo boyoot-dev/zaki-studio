@@ -549,6 +549,146 @@ describe("a scan of a project", { timeout: 30_000 }, () => {
 		expect(text(`${TEXT_DIR}/${row?.id}.md`)).toContain("TWO");
 	});
 
+	it("reads several picture pages at once, and keeps every reading (task 350)", async () => {
+		const pages = Array.from({ length: 10 }, (_, index) => ({
+			text: String(index + 1),
+		}));
+		put("Grade 3/2026-2027/Math/ten.pdf", pdf(pages));
+		let running = 0;
+		let most = 0;
+		let calls = 0;
+		const outcome = await scan({
+			ocrAtOnce: 3,
+			ocr: {
+				text: async () => {
+					running += 1;
+					calls += 1;
+					most = Math.max(most, running);
+					await new Promise((resolve) => setTimeout(resolve, 5));
+					running -= 1;
+					return "PAGE";
+				},
+			},
+		});
+		expect(outcome.ok).toBe(true);
+		if (!outcome.ok) return;
+		expect(most).toBe(3);
+		expect(calls).toBe(10);
+		expect(outcome.report.ocrPages).toBe(10);
+		const id = outcome.files[0]?.id ?? "";
+		for (let page = 1; page <= 10; page += 1) {
+			const name = `p${String(page).padStart(3, "0")}.ocr.txt`;
+			expect(text(`.studio/pages/${id}/${name}`)).toBe("PAGE\n");
+		}
+		const merged = text(`${TEXT_DIR}/${id}.md`);
+		expect(merged.match(/PAGE/g)).toHaveLength(10);
+		expect(JSON.parse(text(PENDING_FILE))).toEqual([]);
+	});
+
+	it("reads one picture page at a time when ocrAtOnce is not set", async () => {
+		put(
+			"Grade 3/2026-2027/Math/four.pdf",
+			pdf([{ text: "1" }, { text: "2" }, { text: "3" }, { text: "4" }]),
+		);
+		let running = 0;
+		let most = 0;
+		const outcome = await scan({
+			ocr: {
+				text: async () => {
+					running += 1;
+					most = Math.max(most, running);
+					await new Promise((resolve) => setTimeout(resolve, 3));
+					running -= 1;
+					return "ONE";
+				},
+			},
+		});
+		expect(outcome.ok).toBe(true);
+		expect(most).toBe(1);
+	});
+
+	it("owes a page whose reading fails and keeps the other readings", async () => {
+		put(
+			"Grade 3/2026-2027/Math/three.pdf",
+			pdf([{ text: "1" }, { text: "2" }, { text: "3" }]),
+		);
+		let calls = 0;
+		const outcome = await scan({
+			ocrAtOnce: 2,
+			ocr: {
+				text: async () => {
+					calls += 1;
+					if (calls === 2) throw new Error("Tesseract failed");
+					return "OK";
+				},
+			},
+		});
+		expect(outcome.ok).toBe(true);
+		if (!outcome.ok) return;
+		const id = outcome.files[0]?.id ?? "";
+		expect(outcome.report.ocrPages).toBe(2);
+		expect(text(`.studio/pages/${id}/p001.ocr.txt`)).toBe("OK\n");
+		expect(text(`.studio/pages/${id}/p002.ocr.txt`)).toBe("");
+		expect(text(`.studio/pages/${id}/p003.ocr.txt`)).toBe("OK\n");
+		expect(text(`${TEXT_DIR}/${id}.md`).match(/OK/g)).toHaveLength(2);
+		expect(JSON.parse(text(PENDING_FILE))).toEqual([{ id, pages: [2] }]);
+	});
+
+	it("keeps finished readings on a stop and owes the rest in ascending order", async () => {
+		put(
+			"Grade 3/2026-2027/Math/five.pdf",
+			pdf([
+				{ text: "1" },
+				{ text: "2" },
+				{ text: "3" },
+				{ text: "4" },
+				{ text: "5" },
+			]),
+		);
+		let calls = 0;
+		let stop = false;
+		const ocr = {
+			text: async () => {
+				calls += 1;
+				if (calls >= 2) stop = true;
+				await new Promise((resolve) => setTimeout(resolve, 8));
+				return "FIRST";
+			},
+		};
+		const first = await scan({
+			ocr,
+			ocrAtOnce: 2,
+			cancelled: () => stop,
+		});
+		expect(first.ok).toBe(true);
+		if (!first.ok) return;
+		expect(first.stopped).toBe(true);
+		expect(calls).toBe(2);
+		const id = first.files[0]?.id ?? "";
+		expect(text(`.studio/pages/${id}/p001.ocr.txt`)).toBe("FIRST\n");
+		expect(text(`.studio/pages/${id}/p002.ocr.txt`)).toBe("FIRST\n");
+		expect(text(`.studio/pages/${id}/p003.ocr.txt`)).toBe("");
+		expect(first.report.ocrPages).toBe(2);
+		expect(JSON.parse(text(PENDING_FILE))).toEqual([{ id, pages: [3, 4, 5] }]);
+
+		let nextCalls = 0;
+		const second = await scan({
+			ocr: {
+				text: async () => {
+					nextCalls += 1;
+					return "SECOND";
+				},
+			},
+		});
+		if (!second.ok) throw new Error("the second scan failed");
+		expect(nextCalls).toBe(3);
+		expect(text(`.studio/pages/${id}/p001.ocr.txt`)).toBe("FIRST\n");
+		expect(text(`.studio/pages/${id}/p003.ocr.txt`)).toBe("SECOND\n");
+		expect(text(`.studio/pages/${id}/p004.ocr.txt`)).toBe("SECOND\n");
+		expect(text(`.studio/pages/${id}/p005.ocr.txt`)).toBe("SECOND\n");
+		expect(JSON.parse(text(PENDING_FILE))).toEqual([]);
+	});
+
 	it("copies a note the work folder already has, and never rewrites it", async () => {
 		put(
 			"Grade 3/2026-2027/Math/sheet.pdf",
