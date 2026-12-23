@@ -210,7 +210,8 @@ checks the picture is a sensible PNG (`src/shared/png.ts`) before writing it to
 
 Tesseract reads each picture page in the main process (`src/main/ocr.ts`): `tesseract.js`
 7.0.0 with `--psm 4`, the subject's teaching language plus English (`ara+eng`, `fra+eng`, or
-`eng` alone), at most four workers. The language files, the WASM core and the worker all come
+`eng` alone). Settings chooses how many pages are read at the same time: automatic (at most
+four), or 1 to 16 within the computer's cores less one. The language files, the WASM core and the worker all come
 from local paths, the cache is off, and nothing names a server. The language files are fetched
 once by `npm run tessdata` from the official tesseract-ocr repositories at tag 4.1.0 and are
 checked by SHA-256 before they are kept; they are also shipped inside the installer, so an
