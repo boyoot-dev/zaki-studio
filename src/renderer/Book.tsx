@@ -191,14 +191,26 @@ export function BookPanel({
 				className="dialog book-dialog"
 				aria-modal="true"
 				role="dialog"
-				aria-label={label}
+				aria-label={
+					single === null
+						? label
+						: single.hasUnits
+							? say("book.update")
+							: say("book.build")
+				}
 			>
 				<header className="new-head">
 					<div>
-						<h2>{label}</h2>
+						<h2>
+							{single === null
+								? label
+								: single.hasUnits
+									? say("book.update")
+									: say("book.build")}
+						</h2>
 						{single !== null && (
 							<p className="muted" dir="auto">
-								{gradeLabel(lang, single.grade)}
+								{gradeLabel(lang, single.grade)} · {single.label}
 							</p>
 						)}
 					</div>
