@@ -1,9 +1,9 @@
-// "Build from my book" (task 246): one course's files read and its units proposed in one go.
-// With the author's own AI tool it is one job folder in two parts, read/ (a notes job for the
-// files with no note yet, written by writeJobFolder) and build/ (a units job for the course's
-// periods, written by writeUnitsFolder), collected in that order. With a key it is writeNotes,
-// then writeChangeSet for each period, under one spending limit. Nothing here copies the notes
-// or units code: it decides what goes in, and calls theirs.
+// "Build from my book" (task 246): one course's or several courses' files read and their
+// units proposed in one go (task 356). With the author's own AI tool it is one job folder in
+// two parts, read/ (a notes job for the files with no note yet, written by writeJobFolder) and
+// build/ (a units job for the courses' periods, written by writeUnitsFolder), collected in that
+// order. With a key it is writeNotes, then writeChangeSet for each period, under one spending
+// limit. Nothing here copies the notes or units code: it decides what goes in, and calls theirs.
 
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -58,7 +58,7 @@ const failure = (code: Failure["code"], detail?: string): Failure => ({
 /** A course: grade, subject and teaching language. */
 export type BookCourse = { grade: number; subject: string; language: string };
 
-/** What a build would use: the course's files, those still to read, and its periods. */
+/** What a build would use: the courses' files, those still to read, and their periods. */
 export type BookShape = {
 	rows: FileRow[];
 	toRead: FileRow[];
@@ -68,26 +68,32 @@ export type BookShape = {
 };
 
 /**
- * The course's readable files (not copies, not broken, with pages), the ones without a note,
- * and the periods its files are for. `allowed` turns a period into a target the model accepts.
+ * The courses' readable files (not copies, not broken, with pages), the ones without a note,
+ * and the periods their files are for, courses in order. `allowed` turns a course and period
+ * into a target the model accepts.
  */
 export function bookShape(
 	model: CurriculumModel,
 	rows: readonly FileRow[],
-	course: BookCourse,
+	courses: readonly BookCourse[],
 	noted: ReadonlySet<string>,
-	allowed: (period: string) => Target | null,
+	allowed: (course: BookCourse, period: string) => Target | null,
 ): BookShape {
 	const periods = model.curriculum.periods;
 	const split = yearIsSplit(periods);
 	const used: FileRow[] = [];
-	const targets = new Map<string, Target>();
+	const idsOf = new Map<FileRow, string[]>();
+	const seen = new Set<string>();
 	let noTerm = 0;
 	for (const row of rows) {
 		if (
-			row.grade !== course.grade ||
-			row.subject !== course.subject ||
-			row.language !== course.language ||
+			seen.has(row.id) ||
+			!courses.some(
+				(course) =>
+					row.grade === course.grade &&
+					row.subject === course.subject &&
+					row.language === course.language,
+			) ||
 			row.dupOf !== "" ||
 			row.error !== "" ||
 			(row.pages ?? 0) === 0
@@ -99,11 +105,24 @@ export function bookShape(
 			continue;
 		}
 		used.push(row);
-		for (const id of ids) {
-			const target = allowed(id);
-			const key = target === null ? null : changeName(target);
-			if (target !== null && key !== null && !targets.has(key))
-				targets.set(key, target);
+		idsOf.set(row, ids);
+		seen.add(row.id);
+	}
+	const targets = new Map<string, Target>();
+	for (const course of courses) {
+		for (const row of used) {
+			if (
+				row.grade !== course.grade ||
+				row.subject !== course.subject ||
+				row.language !== course.language
+			)
+				continue;
+			for (const id of idsOf.get(row) ?? []) {
+				const target = allowed(course, id);
+				const key = target === null ? null : changeName(target);
+				if (target !== null && key !== null && !targets.has(key))
+					targets.set(key, target);
+			}
 		}
 	}
 	return {
@@ -130,8 +149,8 @@ export type PrepareBookInput = {
 	root: string;
 	model: CurriculumModel;
 	rows: readonly FileRow[];
-	course: BookCourse;
-	allowed: (period: string) => Target | null;
+	courses: BookCourse[];
+	allowed: (course: BookCourse, period: string) => Target | null;
 	curriculum: string;
 	noteRules: string;
 	unitRules: string;
@@ -142,18 +161,19 @@ export type PrepareBookInput = {
 	page?: (id: string, page: number) => Uint8Array | null;
 };
 
-/** Writes one job folder for a course: read/ for the notes still to write, build/ for its units. */
+/** Writes one job folder for the courses: read/ for the notes still to write, build/ for their
+ * units. */
 export function prepareBookJob(input: PrepareBookInput): BookMade | Failure {
 	const noted = input.noted ?? noteIds(input.root);
 	const shape = bookShape(
 		input.model,
 		input.rows,
-		input.course,
+		input.courses,
 		noted,
 		input.allowed,
 	);
 	if (shape.targets.length === 0)
-		return failure("missing", "no file of this course names a period");
+		return failure("missing", "no file of these courses names a period");
 	const name = freeJobName(input.root, input.now);
 	if (name === null) return failure("unreadable");
 	const folder = safePath(input.root, `${JOBS_DIR}/${name}`);
@@ -175,7 +195,7 @@ export function prepareBookJob(input: PrepareBookInput): BookMade | Failure {
 	}
 
 	const periods = input.model.curriculum.periods;
-	const courses = shape.targets.flatMap((target) => {
+	const buildCourses = shape.targets.flatMap((target) => {
 		const course =
 			targetCourse(input.model, target) ??
 			emptyCourse(target.grade, target.subject, target.language);
@@ -199,7 +219,7 @@ export function prepareBookJob(input: PrepareBookInput): BookMade | Failure {
 		rules: input.unitRules,
 		tool: input.tool,
 		now: input.now,
-		courses,
+		courses: buildCourses,
 	});
 	if (!build.ok) return failure(build.code);
 
@@ -224,7 +244,7 @@ export function prepareBookJob(input: PrepareBookInput): BookMade | Failure {
 				input.tool,
 				input.curriculum,
 				shape.toRead.length,
-				courses.length,
+				buildCourses.length,
 			),
 			"utf8",
 		);
@@ -238,7 +258,7 @@ export function prepareBookJob(input: PrepareBookInput): BookMade | Failure {
 		prompt: bookPrompt(folder),
 		files: shape.rows.length,
 		notes: shape.toRead.length,
-		periods: courses.length,
+		periods: buildCourses.length,
 	};
 }
 
@@ -318,8 +338,8 @@ export type BuildWithKeyInput = {
 	root: string;
 	model: CurriculumModel;
 	rows: readonly FileRow[];
-	course: BookCourse;
-	allowed: (period: string) => Target | null;
+	courses: BookCourse[];
+	allowed: (course: BookCourse, period: string) => Target | null;
 	curriculum: string;
 	noteRules: string;
 	unitRules: string;
@@ -355,7 +375,7 @@ export async function buildWithKey(
 	const shape = bookShape(
 		input.model,
 		input.rows,
-		input.course,
+		input.courses,
 		noted,
 		input.allowed,
 	);

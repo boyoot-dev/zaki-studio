@@ -123,14 +123,14 @@ const api: StudioApi = {
 			ipcRenderer.removeListener("studio:notesProgress", listener);
 		};
 	},
-	bookPlan: (root, grade, subject, language) =>
-		ipcRenderer.invoke("studio:bookPlan", root, grade, subject, language),
-	prepareBook: (root, grade, subject, language) =>
-		ipcRenderer.invoke("studio:prepareBook", root, grade, subject, language),
+	bookPlan: (root, courses) =>
+		ipcRenderer.invoke("studio:bookPlan", root, courses),
+	prepareBook: (root, courses) =>
+		ipcRenderer.invoke("studio:prepareBook", root, courses),
 	collectBook: (root, name) =>
 		ipcRenderer.invoke("studio:collectBook", root, name),
-	buildBook: (root, grade, subject, language) =>
-		ipcRenderer.invoke("studio:buildBook", root, grade, subject, language),
+	buildBook: (root, courses) =>
+		ipcRenderer.invoke("studio:buildBook", root, courses),
 	onBookProgress: (callback) => {
 		const listener = (
 			_event: Electron.IpcRendererEvent,

@@ -142,8 +142,8 @@ export function Curriculum({
 	project: Project;
 	/** Opens the Review tab, after a request to the AI was answered (task 248). */
 	onOpenReview: () => void;
-	/** Opens "Build from my book" for a course (task 246). */
-	onBuild: (course: BookTarget) => void;
+	/** Opens "Build from my book" for one or more courses (task 246, 356). */
+	onBuild: (courses: BookTarget[], label: string) => void;
 	onNotify: (text: string) => void;
 	/** Called after the author changed a course's languages, so the project is read again. */
 	onChanged: () => void;
@@ -355,6 +355,26 @@ export function Curriculum({
 				className="curriculum-nav"
 				aria-label={say("project.tab.curriculum")}
 			>
+				{courses.length >= 2 && (
+					<button
+						type="button"
+						className="btn curriculum-subject"
+						onClick={() =>
+							onBuild(
+								courses.map((entry) => ({
+									grade: entry.grade,
+									subject: entry.subject,
+									language: entry.language,
+									label: `${subjectName(entry.subject, lang)} · ${languageName(entry.language, lang)}`,
+									hasUnits: entry.units > 0,
+								})),
+								say("book.allTitle"),
+							)
+						}
+					>
+						{say("book.buildAll")}
+					</button>
+				)}
 				{[...grades.entries()]
 					.sort(([a], [b]) => a - b)
 					.map(([grade, coursesHere]) => (
@@ -399,15 +419,16 @@ export function Curriculum({
 					<button
 						type="button"
 						className="btn"
-						onClick={() =>
-							onBuild({
+						onClick={() => {
+							const target: BookTarget = {
 								grade: chosenCourse.grade,
 								subject: chosenCourse.subject,
 								language: chosenCourse.language,
 								label: `${subjectName(chosenCourse.subject, lang)} · ${languageName(chosenCourse.language, lang)}`,
 								hasUnits: (course?.units.length ?? 0) > 0,
-							})
-						}
+							};
+							onBuild([target], target.label);
+						}}
 					>
 						{(course?.units.length ?? 0) > 0
 							? say("book.update")

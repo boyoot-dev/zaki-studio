@@ -97,6 +97,11 @@ const en = {
 	"book.stopped":
 		"The spending limit stopped the build. Raise it in Settings and press Start again.",
 	"book.lastJob": "A build prepared on {created} can be collected:",
+	"book.buildAll": "Build every course",
+	"book.allTitle": "Every course",
+	"book.courses": "Builds {n:course}.",
+	"book.browserOne":
+		"With the browser, each course is built on its own: choose a course from the list.",
 	// The browser rounds (task 245).
 	"rounds.guess":
 		"This takes about {n:round}: in each, one file to upload and one answer to paste.",
@@ -824,6 +829,10 @@ const ar: Record<TextKey, string> = {
 	"book.stopped":
 		"أوقف حدّ الإنفاق البناء. ارفعه من الإعدادات ثم اضغط «ابدأ» مرة أخرى.",
 	"book.lastJob": "يمكن جمع بناء جُهّز في {created}:",
+	"book.buildAll": "ابنِ كل المقررات",
+	"book.allTitle": "كل المقررات",
+	"book.courses": "يبني {n:course}.",
+	"book.browserOne": "مع المتصفح يُبنى كل مقرر وحده: اختر مقررًا من القائمة.",
 	"rounds.guess":
 		"يستغرق هذا نحو {n:round}: في كل جولة ملف ترفعه وإجابة تلصقها.",
 	"rounds.period": "الفترة",

@@ -74,6 +74,7 @@ import type {
 import { bookMinutes } from "../shared/book.ts";
 import { cleanEdit } from "../shared/edit.ts";
 import type { ExamTarget } from "../shared/exam-changes.ts";
+import { GRADE_MAX, GRADE_MIN } from "../shared/format/grades.ts";
 import type { JobTool } from "../shared/job.ts";
 import { reportMeta } from "../shared/lists.ts";
 import {
@@ -1044,7 +1045,8 @@ export function registerIpc(): void {
 	);
 
 	// "Build from my book" (task 246): what a build would use, then one job (my AI tool) or
-	// one run (my key), each after a scan so the course's newest files are read first.
+	// one run (my key), each after a scan so the newest files are read first. A build may name
+	// several courses at once (task 356).
 	/** The course a page names, as numbers and ids the model can check. */
 	const bookCourse = (grade: unknown, subject: unknown, language: unknown) => ({
 		grade:
@@ -1052,10 +1054,35 @@ export function registerIpc(): void {
 		subject: text(subject, 60),
 		language: text(language, 3),
 	});
+	/** The courses a page names, in order; unknown or repeated ones are dropped, at most 60. */
+	const bookCourses = (value: unknown): BookCourse[] => {
+		if (!Array.isArray(value)) return [];
+		const out: BookCourse[] = [];
+		const seen = new Set<string>();
+		for (const item of value) {
+			if (out.length >= 60) break;
+			if (typeof item !== "object" || item === null) continue;
+			const raw = item as Record<string, unknown>;
+			const course = bookCourse(raw.grade, raw.subject, raw.language);
+			if (
+				!Number.isInteger(course.grade) ||
+				course.grade < GRADE_MIN ||
+				course.grade > GRADE_MAX ||
+				!SUBJECT_IDS.includes(course.subject) ||
+				!/^[a-z]{2}$/.test(course.language)
+			)
+				continue;
+			const key = `${course.grade}|${course.subject}|${course.language}`;
+			if (seen.has(key)) continue;
+			seen.add(key);
+			out.push(course);
+		}
+		return out;
+	};
 	/** The periods a course may be built for: the ones the model allows it. */
 	const bookAllowed =
-		(model: CurriculumModel, course: BookCourse) =>
-		(period: string): Target | null =>
+		(model: CurriculumModel) =>
+		(course: BookCourse, period: string): Target | null =>
 			allowedTarget(
 				model,
 				course.grade,
@@ -1093,27 +1120,22 @@ export function registerIpc(): void {
 
 	ipcMain.handle(
 		"studio:bookPlan",
-		async (
-			event,
-			root: unknown,
-			grade: unknown,
-			subject: unknown,
-			language: unknown,
-		): Promise<BookPlanView> => {
+		async (event, root: unknown, wanted: unknown): Promise<BookPlanView> => {
 			const where = text(root, 400);
 			if (!allowed(event, where)) return notOpen();
+			const courses = bookCourses(wanted);
+			if (courses.length === 0) return failure("missing");
 			const model = readModel(where);
 			if (!model.ok) return model;
 			const files = readFiles(where);
 			if (!files.ok) return files;
-			const course = bookCourse(grade, subject, language);
 			const noted = noteIds(where);
 			const shape = bookShape(
 				model.model,
 				files.files,
-				course,
+				courses,
 				noted,
-				bookAllowed(model.model, course),
+				bookAllowed(model.model),
 			);
 			const pagesToRead = shape.toRead.reduce(
 				(sum, row) => sum + (row.pages ?? 0),
@@ -1161,6 +1183,11 @@ export function registerIpc(): void {
 				fileCount: shape.rows.length,
 				toRead: shape.toRead.length,
 				periods: shape.targets.map((target) => target.period),
+				courses: new Set(
+					shape.targets.map(
+						(target) => `${target.grade}|${target.subject}|${target.language}`,
+					),
+				).size,
 				minutes: bookMinutes(pagesToRead, shape.targets.length),
 				noTerm: shape.noTerm,
 				costUsd,
@@ -1179,7 +1206,7 @@ export function registerIpc(): void {
 		period: unknown,
 	): Target | null => {
 		const course = bookCourse(grade, subject, language);
-		return bookAllowed(model, course)(text(period, 40));
+		return bookAllowed(model)(course, text(period, 40));
 	};
 	/** The pages of a course period, for the guess of how many rounds it takes. */
 	const periodPages = (
@@ -1555,15 +1582,11 @@ export function registerIpc(): void {
 
 	ipcMain.handle(
 		"studio:prepareBook",
-		async (
-			event,
-			root: unknown,
-			grade: unknown,
-			subject: unknown,
-			language: unknown,
-		): Promise<BookJobMade> => {
+		async (event, root: unknown, wanted: unknown): Promise<BookJobMade> => {
 			const where = text(root, 400);
 			if (!allowed(event, where)) return notOpen();
+			const courses = bookCourses(wanted);
+			if (courses.length === 0) return failure("missing");
 			const choice = readAi(userData());
 			if (choice?.way !== "tool") return failure("missing");
 			await scanFirst(where, event.sender.id);
@@ -1574,13 +1597,12 @@ export function registerIpc(): void {
 			const noteRules = rulesText();
 			const unitRules = unitsRulesText();
 			if (noteRules === "" || unitRules === "") return failure("missing");
-			const course = bookCourse(grade, subject, language);
 			return prepareBookJob({
 				root: where,
 				model: model.model,
 				rows: files.files,
-				course,
-				allowed: bookAllowed(model.model, course),
+				courses,
+				allowed: bookAllowed(model.model),
 				curriculum: basename(where),
 				noteRules,
 				unitRules,
@@ -1622,15 +1644,11 @@ export function registerIpc(): void {
 
 	ipcMain.handle(
 		"studio:buildBook",
-		async (
-			event,
-			root: unknown,
-			grade: unknown,
-			subject: unknown,
-			language: unknown,
-		): Promise<BookBuiltView> => {
+		async (event, root: unknown, wanted: unknown): Promise<BookBuiltView> => {
 			const where = text(root, 400);
 			if (!allowed(event, where)) return notOpen();
+			const courses = bookCourses(wanted);
+			if (courses.length === 0) return failure("missing");
 			const sender = event.sender;
 			if (noting.has(sender.id)) return failure();
 			const key = loadKey(userData(), secrets);
@@ -1649,7 +1667,6 @@ export function registerIpc(): void {
 				if (!model.ok) return model;
 				const files = readFiles(where);
 				if (!files.ok) return files;
-				const course = bookCourse(grade, subject, language);
 				const noteSettings = readNoteSettings(userData());
 				const unitSettings = readUnitsSettings(userData());
 				const notePrices = await modelInfo(noteSettings.model).catch(
@@ -1662,8 +1679,8 @@ export function registerIpc(): void {
 					root: where,
 					model: model.model,
 					rows: files.files,
-					course,
-					allowed: bookAllowed(model.model, course),
+					courses,
+					allowed: bookAllowed(model.model),
 					curriculum: basename(where),
 					noteRules,
 					unitRules,
