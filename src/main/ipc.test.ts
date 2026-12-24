@@ -682,3 +682,34 @@ describe("building every course in one go (task 356)", () => {
 		});
 	});
 });
+
+describe("the slow-handler warning (task 358)", () => {
+	it("logs one line with the channel for a slow handler and none for a fast one", async () => {
+		const { slowIpcHandler } = await import("./ipc");
+		const warnings: string[] = [];
+		const warn = (line: string) => warnings.push(line);
+		let slowStep = 0;
+		const slow = slowIpcHandler("studio:changesState", () => "answer", {
+			warn,
+			now: () => {
+				slowStep += 1;
+				return slowStep === 1 ? 0 : 3210;
+			},
+		});
+		expect(slow()).toBe("answer");
+		expect(warnings).toEqual([
+			"[slow ipc] studio:changesState blocked 3210 ms",
+		]);
+
+		let fastStep = 0;
+		const fast = slowIpcHandler("studio:model", () => "fast", {
+			warn,
+			now: () => {
+				fastStep += 1;
+				return fastStep === 1 ? 0 : 50;
+			},
+		});
+		expect(fast()).toBe("fast");
+		expect(warnings).toHaveLength(1);
+	});
+});

@@ -400,6 +400,9 @@ function moveStored(
 	}
 }
 
+/** Lets the main process handle window events between two sets (task 358). */
+const yieldToMain = () => new Promise<void>((resolve) => setImmediate(resolve));
+
 /** The stored sets' file names in .studio/changes, without a path. */
 function storedNames(root: string): string[] {
 	try {
@@ -416,139 +419,143 @@ function storedNames(root: string): string[] {
  * the register: the review the page shows. A set that is damaged or no longer fits the project
  * is listed with the reason, so the author can still delete it.
  */
-export function readChangeSets(
+export async function readChangeSets(
 	root: string,
 	model: CurriculumModel,
 	files: readonly FileRow[],
-): { ok: true; sets: ChangeReview[] } | Failure {
+): Promise<{ ok: true; sets: ChangeReview[] } | Failure> {
 	const sets: ChangeReview[] = [];
 	const reader = pageReader(root);
 	for (const name of storedNames(root)) {
-		const path = safePath(root, `${CHANGES_DIR}/${name}`);
-		const stored = storedAt(path);
-		if (stored === null) continue;
-		const raw =
-			typeof stored.set === "object" && stored.set !== null
-				? (stored.set as Record<string, unknown>)
-				: {};
-		const common = {
-			kind: stored.kind,
-			state: stored.state,
-			at: stored.at,
-			source: stored.source,
-			model: stored.model,
-			accepted: stored.accepted,
-			request: stored.request ?? "",
-		};
-		// A set from before task 224 names a language copy (`chemistry-ar`) and no language.
-		const named =
-			typeof raw.subject === "string"
-				? rowCourse(raw.subject, stored.language)
-				: null;
-		if (named === null) continue;
-		if (stored.kind === "exams") {
-			const target = examTargetOf(raw.grade, named.subject, named.language);
-			if (target === null) continue;
-			const key = examName(target.grade, target.subject, target.language);
-			if (key === null) continue;
-			if (`${key}-exams.json` !== name) {
-				// An old set under its old name moves to the new one, once.
-				if (stored.language !== undefined) continue;
-				moveStored(root, name, `${key}-exams.json`, target.language);
+		try {
+			const path = safePath(root, `${CHANGES_DIR}/${name}`);
+			const stored = storedAt(path);
+			if (stored === null) continue;
+			const raw =
+				typeof stored.set === "object" && stored.set !== null
+					? (stored.set as Record<string, unknown>)
+					: {};
+			const common = {
+				kind: stored.kind,
+				state: stored.state,
+				at: stored.at,
+				source: stored.source,
+				model: stored.model,
+				accepted: stored.accepted,
+				request: stored.request ?? "",
+			};
+			// A set from before task 224 names a language copy (`chemistry-ar`) and no language.
+			const named =
+				typeof raw.subject === "string"
+					? rowCourse(raw.subject, stored.language)
+					: null;
+			if (named === null) continue;
+			if (stored.kind === "exams") {
+				const target = examTargetOf(raw.grade, named.subject, named.language);
+				if (target === null) continue;
+				const key = examName(target.grade, target.subject, target.language);
+				if (key === null) continue;
+				if (`${key}-exams.json` !== name) {
+					// An old set under its old name moves to the new one, once.
+					if (stored.language !== undefined) continue;
+					moveStored(root, name, `${key}-exams.json`, target.language);
+				}
+				const course = targetCourse(model, target);
+				const given = examGivenFor(model, files, target);
+				const base = {
+					...common,
+					key,
+					grade: target.grade,
+					subject: target.subject,
+					language: target.language,
+					period: "",
+				};
+				const parsed = parseExamChangeSet(stored.set, given);
+				if (!parsed.ok) {
+					sets.push({
+						...base,
+						units: [],
+						exams: [],
+						open: [],
+						refused:
+							parsed.refused.length > 0
+								? parsed.refused
+								: [{ path: name, message: parsed.issue }],
+					});
+					continue;
+				}
+				sets.push({
+					...base,
+					units: [],
+					exams: reviewExams(course?.exams ?? [], parsed.set),
+					open: parsed.set.open,
+					refused: parsed.refused,
+				});
+				continue;
 			}
-			const course = targetCourse(model, target);
-			const given = examGivenFor(model, files, target);
+			const target = targetOf(
+				raw.grade,
+				named.subject,
+				named.language,
+				raw.period,
+			);
+			if (target === null) continue;
+			const changeKey = changeName(target);
+			if (changeKey === null) continue;
+			if (`${changeKey}.json` !== name) {
+				if (stored.language !== undefined) continue;
+				moveStored(root, name, `${changeKey}.json`, target.language);
+			}
+			const given = givenFor(
+				root,
+				model,
+				files,
+				target,
+				stored.newUnits === true,
+				reader,
+			);
 			const base = {
 				...common,
-				key,
+				key: changeKey,
 				grade: target.grade,
 				subject: target.subject,
 				language: target.language,
-				period: "",
+				period: target.period,
 			};
-			const parsed = parseExamChangeSet(stored.set, given);
+			const parsed = parseChangeSet(stored.set, given);
 			if (!parsed.ok) {
 				sets.push({
 					...base,
 					units: [],
 					exams: [],
 					open: [],
-					refused:
-						parsed.refused.length > 0
-							? parsed.refused
-							: [{ path: name, message: parsed.issue }],
+					refused: [{ path: name, message: parsed.issue }],
 				});
 				continue;
 			}
 			sets.push({
 				...base,
-				units: [],
-				exams: reviewExams(course?.exams ?? [], parsed.set),
+				units: reviewUnits(parsed.set, targetCourse(model, target)),
+				exams: [],
 				open: parsed.set.open,
 				refused: parsed.refused,
+				// A proposal for one request covers one unit: the whole period's pages don't apply.
+				...(stored.request === undefined
+					? {
+							coverage: setCoverage(
+								root,
+								model,
+								files,
+								target,
+								parsed.set,
+								stored.files,
+							),
+						}
+					: {}),
 			});
-			continue;
+		} finally {
+			await yieldToMain();
 		}
-		const target = targetOf(
-			raw.grade,
-			named.subject,
-			named.language,
-			raw.period,
-		);
-		if (target === null) continue;
-		const changeKey = changeName(target);
-		if (changeKey === null) continue;
-		if (`${changeKey}.json` !== name) {
-			if (stored.language !== undefined) continue;
-			moveStored(root, name, `${changeKey}.json`, target.language);
-		}
-		const given = givenFor(
-			root,
-			model,
-			files,
-			target,
-			stored.newUnits === true,
-			reader,
-		);
-		const base = {
-			...common,
-			key: changeKey,
-			grade: target.grade,
-			subject: target.subject,
-			language: target.language,
-			period: target.period,
-		};
-		const parsed = parseChangeSet(stored.set, given);
-		if (!parsed.ok) {
-			sets.push({
-				...base,
-				units: [],
-				exams: [],
-				open: [],
-				refused: [{ path: name, message: parsed.issue }],
-			});
-			continue;
-		}
-		sets.push({
-			...base,
-			units: reviewUnits(parsed.set, targetCourse(model, target)),
-			exams: [],
-			open: parsed.set.open,
-			refused: parsed.refused,
-			// A proposal for one request covers one unit: the whole period's pages don't apply.
-			...(stored.request === undefined
-				? {
-						coverage: setCoverage(
-							root,
-							model,
-							files,
-							target,
-							parsed.set,
-							stored.files,
-						),
-					}
-				: {}),
-		});
 	}
 	return {
 		ok: true,

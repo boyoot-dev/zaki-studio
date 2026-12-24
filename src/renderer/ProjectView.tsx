@@ -177,10 +177,20 @@ export function ProjectView({
 		label: string;
 	} | null>(null);
 	const advancedRef = useRef<HTMLDetailsElement>(null);
-	/** Opens one of the Advanced tabs and folds the menu again. */
+	// Whether the Advanced menu is open, so its close-on-outside-press and Escape listeners
+	// exist only while it is (task 358).
+	const [advancedOpen, setAdvancedOpen] = useState(false);
+	/** Folds the Advanced menu again, putting focus back on its summary when asked. */
+	const closeAdvanced = useCallback((focusSummary = false) => {
+		const menu = advancedRef.current;
+		if (menu === null) return;
+		menu.open = false;
+		setAdvancedOpen(false);
+		if (focusSummary) menu.querySelector<HTMLElement>("summary")?.focus();
+	}, []);
+	/** Opens one of the Advanced tabs; the tab switch folds the menu again. */
 	const openAdvanced = (next: "new" | "notes") => {
 		setTab(next);
-		if (advancedRef.current !== null) advancedRef.current.open = false;
 	};
 	const [selectedNode, setSelectedNode] = useState<TreeNode | null>(null);
 	// The page a review link asked for; it applies only while that same file is shown.
@@ -191,12 +201,38 @@ export function ProjectView({
 	const [tab, setTabState] = useState<Tab>("files");
 	// The tabs opened so far: they stay mounted (hidden) so switching back is instant.
 	const [seen, setSeen] = useState<ReadonlySet<Tab>>(() => new Set(["files"]));
-	const setTab = useCallback((next: Tab) => {
-		setTabState(next);
-		setSeen((current) =>
-			current.has(next) ? current : new Set([...current, next]),
-		);
-	}, []);
+	const setTab = useCallback(
+		(next: Tab) => {
+			setTabState(next);
+			setSeen((current) =>
+				current.has(next) ? current : new Set([...current, next]),
+			);
+			closeAdvanced();
+		},
+		[closeAdvanced],
+	);
+
+	// The Advanced menu closes like a menu (task 358): an outside press or Escape folds it,
+	// and Escape puts focus back on its summary.
+	useEffect(() => {
+		if (!advancedOpen) return;
+		const onPointerDown = (event: PointerEvent) => {
+			const menu = advancedRef.current;
+			if (menu === null) return;
+			if (event.target instanceof Node && menu.contains(event.target)) return;
+			closeAdvanced();
+		};
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "Escape") return;
+			closeAdvanced(true);
+		};
+		document.addEventListener("pointerdown", onPointerDown);
+		document.addEventListener("keydown", onKeyDown);
+		return () => {
+			document.removeEventListener("pointerdown", onPointerDown);
+			document.removeEventListener("keydown", onKeyDown);
+		};
+	}, [advancedOpen, closeAdvanced]);
 	// The course the export's exam warning line opens, bumped so a second click goes there too.
 	const [coursePick, setCoursePick] = useState<{
 		grade: number;
@@ -596,7 +632,11 @@ export function ProjectView({
 					</div>
 					{/* New material and Notes are for authors who want them; a teacher builds from
 					    the Curriculum tab (task 246). */}
-					<details className="advanced-menu" ref={advancedRef}>
+					<details
+						className="advanced-menu"
+						ref={advancedRef}
+						onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
+					>
 						<summary
 							className={
 								tab === "new" || tab === "notes" ? "tab tab-on" : "tab"

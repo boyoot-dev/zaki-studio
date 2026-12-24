@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { cpus } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { performance } from "node:perf_hooks";
 import subjects from "virtual:subjects";
 import {
 	app,
@@ -487,6 +488,9 @@ async function pickFolder(options: {
 /** The subjects Mr. Zaki knows, as the export and every target check take them. */
 const SUBJECT_IDS = subjects.map((subject) => subject.id);
 
+/** Lets the main process handle window events between the parts of a click (task 358). */
+const yieldToMain = () => new Promise<void>((resolve) => setImmediate(resolve));
+
 /** The model, the register and the target one change-set call is about. */
 function changeContext(
 	where: string,
@@ -542,9 +546,52 @@ function folderTitle(purpose: unknown): string {
 	return "Open a folder";
 }
 
+/** How long a handler's synchronous part may run before the main process notes it (task 358). */
+const SLOW_IPC_MS = 200;
+
+/** What the slow-handler warning takes; tests give it a clock and a warning sink (task 358). */
+export type SlowIpcOptions = {
+	warn?: (line: string) => void;
+	now?: () => number;
+	limitMs?: number;
+};
+
+/**
+ * Wraps one IPC handler so its synchronous part — from the call until it returns, or until its
+ * first await hands back a promise — leaves one warning line when it runs past the limit
+ * (task 358). The answer is the handler's own, unchanged.
+ */
+export function slowIpcHandler<A extends unknown[], R>(
+	channel: string,
+	handler: (...args: A) => R,
+	options: SlowIpcOptions = {},
+): (...args: A) => R {
+	const warn = options.warn ?? ((line: string) => console.warn(line));
+	const now = options.now ?? (() => performance.now());
+	const limitMs = options.limitMs ?? SLOW_IPC_MS;
+	return (...args: A): R => {
+		const started = now();
+		try {
+			return handler(...args);
+		} finally {
+			const ms = now() - started;
+			if (ms > limitMs)
+				warn(`[slow ipc] ${channel} blocked ${Math.round(ms)} ms`);
+		}
+	};
+}
+
+/** Registers one channel with the slow-handler warning around it (task 358). */
+function handle(
+	channel: string,
+	handler: Parameters<typeof ipcMain.handle>[1],
+): void {
+	ipcMain.handle(channel, slowIpcHandler(channel, handler));
+}
+
 /** Registers every channel. */
 export function registerIpc(): void {
-	ipcMain.handle(
+	handle(
 		"studio:chooseFolder",
 		async (event, purpose): Promise<string | null> => {
 			const picked = await pickFolder({ title: folderTitle(purpose) });
@@ -554,48 +601,42 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
-		"studio:chooseBundle",
-		async (event): Promise<BundleChoice> => {
-			const window = BrowserWindow.getFocusedWindow();
-			const settings: Electron.OpenDialogOptions = {
-				title: "Open a curriculum file",
-				properties: ["openFile"],
-				filters: [{ name: "Mr. Zaki curriculum", extensions: ["zaki"] }],
-			};
-			const result =
-				window === null
-					? await dialog.showOpenDialog(settings)
-					: await dialog.showOpenDialog(window, settings);
-			const path = result.canceled ? null : (result.filePaths[0] ?? null);
-			return chooseBundleFor(event.sender, path);
-		},
-	);
+	handle("studio:chooseBundle", async (event): Promise<BundleChoice> => {
+		const window = BrowserWindow.getFocusedWindow();
+		const settings: Electron.OpenDialogOptions = {
+			title: "Open a curriculum file",
+			properties: ["openFile"],
+			filters: [{ name: "Mr. Zaki curriculum", extensions: ["zaki"] }],
+		};
+		const result =
+			window === null
+				? await dialog.showOpenDialog(settings)
+				: await dialog.showOpenDialog(window, settings);
+		const path = result.canceled ? null : (result.filePaths[0] ?? null);
+		return chooseBundleFor(event.sender, path);
+	});
 
-	ipcMain.handle(
+	handle(
 		"studio:launchedBundle",
 		async (event): Promise<BundleChoice> =>
 			chooseBundleFor(event.sender, takeLaunch()),
 	);
 
-	ipcMain.handle(
-		"studio:projectFromBundle",
-		async (event): Promise<ProjectOpen> => {
-			const opened = openedBundles.get(event.sender.id);
-			if (opened === undefined) return { ok: false, code: "missing" };
-			const root = await pickFolder({
-				title: "Choose an empty folder for the project",
-			});
-			if (root === null) return { ok: false, code: "cancelled" };
-			grant(event.sender, root);
-			const made = makeFromBundle(root, opened);
-			if (!made.ok) return made;
-			openedBundles.delete(event.sender.id);
-			return openProject(root);
-		},
-	);
+	handle("studio:projectFromBundle", async (event): Promise<ProjectOpen> => {
+		const opened = openedBundles.get(event.sender.id);
+		if (opened === undefined) return { ok: false, code: "missing" };
+		const root = await pickFolder({
+			title: "Choose an empty folder for the project",
+		});
+		if (root === null) return { ok: false, code: "cancelled" };
+		grant(event.sender, root);
+		const made = makeFromBundle(root, opened);
+		if (!made.ok) return made;
+		openedBundles.delete(event.sender.id);
+		return openProject(root);
+	});
 
-	ipcMain.handle("studio:adoptProject", async (event): Promise<ProjectOpen> => {
+	handle("studio:adoptProject", async (event): Promise<ProjectOpen> => {
 		const materials = await pickFolder({
 			title: "Open my existing material",
 			detail:
@@ -646,13 +687,13 @@ export function registerIpc(): void {
 		};
 	});
 
-	ipcMain.handle("studio:openProject", (event, root: unknown): ProjectOpen => {
+	handle("studio:openProject", (event, root: unknown): ProjectOpen => {
 		const where = text(root, 400);
 		if (!allowed(event, where)) return notOpen();
 		return openProject(where);
 	});
 
-	ipcMain.handle("studio:openRecent", (event, root: unknown): ProjectOpen => {
+	handle("studio:openRecent", (event, root: unknown): ProjectOpen => {
 		const wanted = text(root, 400);
 		// Only a folder the author opened before comes back this way, and the path opened is
 		// the one in the main process's own list, not the string the page sent.
@@ -662,7 +703,7 @@ export function registerIpc(): void {
 		return openProject(known.root);
 	});
 
-	ipcMain.handle(
+	handle(
 		"studio:createProject",
 		(event, root: unknown, project: unknown): ProjectOpen => {
 			const where = text(root, 400);
@@ -676,9 +717,9 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle("studio:recentProjects", (): RecentProject[] => readRecents());
+	handle("studio:recentProjects", (): RecentProject[] => readRecents());
 
-	ipcMain.handle(
+	handle(
 		"studio:setCourseLanguages",
 		(event, root: unknown, changes: unknown): Done => {
 			const where = text(root, 400);
@@ -692,7 +733,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:addCourseLanguage",
 		(
 			event,
@@ -713,7 +754,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle("studio:model", (event, root: unknown): ModelOverview => {
+	handle("studio:model", (event, root: unknown): ModelOverview => {
 		const where = text(root, 400);
 		if (!allowed(event, where)) return notOpen();
 		const model = readModel(where);
@@ -750,7 +791,7 @@ export function registerIpc(): void {
 		return { ok: true, curriculum: model.model.curriculum, courses };
 	});
 
-	ipcMain.handle(
+	handle(
 		"studio:course",
 		(
 			event,
@@ -795,7 +836,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle("studio:fileRow", (event, root: unknown, path: unknown) => {
+	handle("studio:fileRow", (event, root: unknown, path: unknown) => {
 		const where = text(root, 400);
 		if (!allowed(event, where)) return notOpen();
 		const wanted = text(path, 400);
@@ -805,7 +846,7 @@ export function registerIpc(): void {
 		return { ok: true as const, row };
 	});
 
-	ipcMain.handle("studio:filePaths", (event, root: unknown, ids: unknown) => {
+	handle("studio:filePaths", (event, root: unknown, ids: unknown) => {
 		const where = text(root, 400);
 		if (!allowed(event, where)) return notOpen();
 		const wanted = texts(ids, 1500).filter((id) => /^[0-9a-f]{12}$/.test(id));
@@ -820,7 +861,7 @@ export function registerIpc(): void {
 		return { ok: true as const, paths };
 	});
 
-	ipcMain.handle("studio:folders", (event, root: unknown) => {
+	handle("studio:folders", (event, root: unknown) => {
 		const where = text(root, 400);
 		if (!allowed(event, where)) return notOpen();
 		// Every folder's relative path, depth-first in tree order, without reading one file.
@@ -854,7 +895,7 @@ export function registerIpc(): void {
 		return { ok: true as const, folders };
 	});
 
-	ipcMain.handle(
+	handle(
 		"studio:pageText",
 		(
 			event,
@@ -872,16 +913,13 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
-		"studio:exportSummary",
-		(event, root: unknown): ExportCheck => {
-			const where = text(root, 400);
-			if (!allowed(event, where)) return notOpen();
-			return summaryFor(where);
-		},
-	);
+	handle("studio:exportSummary", (event, root: unknown): ExportCheck => {
+		const where = text(root, 400);
+		if (!allowed(event, where)) return notOpen();
+		return summaryFor(where);
+	});
 
-	ipcMain.handle(
+	handle(
 		"studio:exportBundle",
 		async (
 			event,
@@ -900,7 +938,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle("studio:listTree", (event, root: unknown, rel: unknown) => {
+	handle("studio:listTree", (event, root: unknown, rel: unknown) => {
 		const where = text(root, 400);
 		if (!allowed(event, where)) return notOpen();
 		// One level at a time: "" is the top, otherwise a folder inside the project.
@@ -911,7 +949,7 @@ export function registerIpc(): void {
 		return nodes;
 	});
 
-	ipcMain.handle(
+	handle(
 		"studio:importPaths",
 		(event, root: unknown, targetRel: unknown, paths: unknown): Imported => {
 			const where = text(root, 400);
@@ -925,7 +963,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:savePastedImage",
 		(
 			event,
@@ -942,7 +980,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:moveEntry",
 		(event, root: unknown, fromRel: unknown, toRel: unknown): Done => {
 			const where = text(root, 400);
@@ -951,7 +989,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:renameEntry",
 		(event, root: unknown, rel: unknown, name: unknown): Made => {
 			const where = text(root, 400);
@@ -960,7 +998,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:trashEntry",
 		async (event, root: unknown, rel: unknown): Promise<Done> => {
 			const where = text(root, 400);
@@ -978,7 +1016,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:makeUnit",
 		(event, root: unknown, unitsRel: unknown, title: unknown): Made => {
 			const where = text(root, 400);
@@ -987,25 +1025,19 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
-		"studio:readFile",
-		(event, root: unknown, rel: unknown): FileBytes => {
-			const where = text(root, 400);
-			if (!allowed(event, where)) return notOpen();
-			return readBytes(where, text(rel, 400));
-		},
-	);
+	handle("studio:readFile", (event, root: unknown, rel: unknown): FileBytes => {
+		const where = text(root, 400);
+		if (!allowed(event, where)) return notOpen();
+		return readBytes(where, text(rel, 400));
+	});
 
-	ipcMain.handle(
-		"studio:readText",
-		(event, root: unknown, rel: unknown): FileText => {
-			const where = text(root, 400);
-			if (!allowed(event, where)) return notOpen();
-			return readText(where, text(rel, 400));
-		},
-	);
+	handle("studio:readText", (event, root: unknown, rel: unknown): FileText => {
+		const where = text(root, 400);
+		if (!allowed(event, where)) return notOpen();
+		return readText(where, text(rel, 400));
+	});
 
-	ipcMain.handle(
+	handle(
 		"studio:readWord",
 		async (event, root: unknown, rel: unknown): Promise<FileText> => {
 			const where = text(root, 400);
@@ -1027,7 +1059,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:openInApp",
 		async (event, root: unknown, rel: unknown): Promise<Done> => {
 			const where = text(root, 400);
@@ -1132,7 +1164,7 @@ export function registerIpc(): void {
 		}
 	};
 
-	ipcMain.handle(
+	handle(
 		"studio:bookPlan",
 		async (event, root: unknown, wanted: unknown): Promise<BookPlanView> => {
 			const where = text(root, 400);
@@ -1233,7 +1265,7 @@ export function registerIpc(): void {
 			0,
 		);
 
-	ipcMain.handle(
+	handle(
 		"studio:roundsState",
 		(
 			event,
@@ -1272,7 +1304,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:startRounds",
 		async (
 			event,
@@ -1319,7 +1351,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:answerRound",
 		(
 			event,
@@ -1371,7 +1403,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:showRoundFile",
 		(
 			event,
@@ -1404,7 +1436,7 @@ export function registerIpc(): void {
 	);
 
 	// Hand edits (task 247): one edit at a time, clamped by cleanEdit, and undo for the session.
-	ipcMain.handle(
+	handle(
 		"studio:editCourse",
 		(
 			event,
@@ -1442,7 +1474,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle("studio:undoEdit", (event, root: unknown): EditReply => {
+	handle("studio:undoEdit", (event, root: unknown): EditReply => {
 		const where = text(root, 400);
 		if (!allowed(event, where)) return notOpen();
 		const got = undoEdit(where);
@@ -1479,7 +1511,7 @@ export function registerIpc(): void {
 		return { request, context, model: model.model, files: files.files };
 	};
 
-	ipcMain.handle(
+	handle(
 		"studio:requestCost",
 		async (event, root: unknown, value: unknown): Promise<RequestCost> => {
 			const where = text(root, 400);
@@ -1498,7 +1530,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:prepareRequest",
 		(event, root: unknown, value: unknown): JobMade => {
 			const where = text(root, 400);
@@ -1519,7 +1551,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:sendRequest",
 		async (event, root: unknown, value: unknown): Promise<ChangesWritten> => {
 			const where = text(root, 400);
@@ -1549,7 +1581,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:requestUpload",
 		(event, root: unknown, value: unknown): RequestUpload => {
 			const where = text(root, 400);
@@ -1569,7 +1601,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:answerRequest",
 		(event, root: unknown, value: unknown, answer: unknown): RoundAnswered => {
 			const where = text(root, 400);
@@ -1594,7 +1626,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:prepareBook",
 		async (event, root: unknown, wanted: unknown): Promise<BookJobMade> => {
 			const where = text(root, 400);
@@ -1626,7 +1658,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:collectBook",
 		async (event, root: unknown, name: unknown): Promise<BookJobCollected> => {
 			const where = text(root, 400);
@@ -1667,7 +1699,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:buildBook",
 		async (event, root: unknown, wanted: unknown): Promise<BookBuiltView> => {
 			const where = text(root, 400);
@@ -1741,59 +1773,56 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
-		"studio:scan",
-		async (event, root: unknown): Promise<Scanned> => {
-			const where = text(root, 400);
-			if (!allowed(event, where)) return notOpen();
-			const sender = event.sender;
-			if (scanning.has(sender.id)) return { ok: false, code: "unknown" };
-			scanning.add(sender.id);
-			stopped.set(sender.id, false);
-			// The hidden reader and the OCR workers belong to this scan, and go with it.
-			const renderer = openRenderer();
-			const atOnce = ocrPoolSize(
-				cpus().length,
-				readOcrSettings(userData()).workers,
-			);
-			const ocr = ocrEngine(studioRoot(), atOnce);
-			try {
-				const outcome = await scanProject(where, {
-					studioRoot: studioRoot(),
-					render: (bytes, page) => renderer.render(bytes, page),
-					ocr,
-					ocrAtOnce: atOnce,
-					cancelled: () => stopped.get(sender.id) === true,
-					onProgress: (progress) => {
-						if (!sender.isDestroyed())
-							sender.send("studio:scanProgress", progress);
-					},
-				});
-				if (!outcome.ok) return outcome;
-				// The reply carries the report's header, never its rows (task 168): the page
-				// asks for the rows in pages through studio:reportRows.
-				return {
-					ok: true,
-					stopped: outcome.stopped,
-					total: outcome.files.length,
-					meta: reportMeta(outcome.report),
-				};
-			} finally {
-				renderer.close();
-				await ocr.close();
-				scanning.delete(sender.id);
-				stopped.delete(sender.id);
-			}
-		},
-	);
+	handle("studio:scan", async (event, root: unknown): Promise<Scanned> => {
+		const where = text(root, 400);
+		if (!allowed(event, where)) return notOpen();
+		const sender = event.sender;
+		if (scanning.has(sender.id)) return { ok: false, code: "unknown" };
+		scanning.add(sender.id);
+		stopped.set(sender.id, false);
+		// The hidden reader and the OCR workers belong to this scan, and go with it.
+		const renderer = openRenderer();
+		const atOnce = ocrPoolSize(
+			cpus().length,
+			readOcrSettings(userData()).workers,
+		);
+		const ocr = ocrEngine(studioRoot(), atOnce);
+		try {
+			const outcome = await scanProject(where, {
+				studioRoot: studioRoot(),
+				render: (bytes, page) => renderer.render(bytes, page),
+				ocr,
+				ocrAtOnce: atOnce,
+				cancelled: () => stopped.get(sender.id) === true,
+				onProgress: (progress) => {
+					if (!sender.isDestroyed())
+						sender.send("studio:scanProgress", progress);
+				},
+			});
+			if (!outcome.ok) return outcome;
+			// The reply carries the report's header, never its rows (task 168): the page
+			// asks for the rows in pages through studio:reportRows.
+			return {
+				ok: true,
+				stopped: outcome.stopped,
+				total: outcome.files.length,
+				meta: reportMeta(outcome.report),
+			};
+		} finally {
+			renderer.close();
+			await ocr.close();
+			scanning.delete(sender.id);
+			stopped.delete(sender.id);
+		}
+	});
 
-	ipcMain.handle("studio:scanCancel", (event): Done => {
+	handle("studio:scanCancel", (event): Done => {
 		// The scan checks this after each file and each page, then keeps what it has.
 		stopped.set(event.sender.id, true);
 		return { ok: true };
 	});
 
-	ipcMain.handle("studio:scanState", (event, root: unknown): ScanState => {
+	handle("studio:scanState", (event, root: unknown): ScanState => {
 		const where = text(root, 400);
 		if (!allowed(event, where)) return notOpen();
 		const files = readFiles(where);
@@ -1807,7 +1836,7 @@ export function registerIpc(): void {
 		};
 	});
 
-	ipcMain.handle(
+	handle(
 		"studio:reportRows",
 		(event, root: unknown, offset: unknown, limit: unknown) => {
 			const where = text(root, 400);
@@ -1822,7 +1851,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:notesRows",
 		(
 			event,
@@ -1846,7 +1875,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:notesIds",
 		(event, root: unknown, filter: unknown): NotesIds => {
 			const where = text(root, 400);
@@ -1857,7 +1886,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:setFileFields",
 		(event, root: unknown, id: unknown, fields: unknown): Done => {
 			const where = text(root, 400);
@@ -1881,7 +1910,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle("studio:watch", (event, root: unknown): Done => {
+	handle("studio:watch", (event, root: unknown): Done => {
 		const where = text(root, 400);
 		if (!allowed(event, where)) return notOpen();
 		const sender = event.sender;
@@ -1903,7 +1932,7 @@ export function registerIpc(): void {
 
 	// The notes tab (task 157). Every call here takes only a project path the author opened,
 	// file ids and a job name; none of them carries or returns the key.
-	ipcMain.handle(
+	handle(
 		"studio:notesState",
 		(event, root: unknown, filter: unknown): NotesState => {
 			const where = text(root, 400);
@@ -1929,16 +1958,13 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
-		"studio:noteText",
-		(event, root: unknown, id: unknown): NoteText => {
-			const where = text(root, 400);
-			if (!allowed(event, where)) return notOpen();
-			return { ok: true, text: readNote(where, text(id, 16)) };
-		},
-	);
+	handle("studio:noteText", (event, root: unknown, id: unknown): NoteText => {
+		const where = text(root, 400);
+		if (!allowed(event, where)) return notOpen();
+		return { ok: true, text: readNote(where, text(id, 16)) };
+	});
 
-	ipcMain.handle(
+	handle(
 		"studio:notesPlan",
 		async (
 			event,
@@ -1970,7 +1996,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:writeNotes",
 		async (
 			event,
@@ -2029,7 +2055,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle("studio:saveKey", (_event, value: unknown): Done => {
+	handle("studio:saveKey", (_event, value: unknown): Done => {
 		const saved = saveKey(userData(), secrets, value);
 		if (saved.ok) return { ok: true };
 		if (saved.code === "invalid") return { ok: false, code: "invalidName" };
@@ -2039,7 +2065,7 @@ export function registerIpc(): void {
 
 	// How the author uses AI, kept per computer (task 244), with what the Settings screen shows:
 	// the two steps' model and limit, and only whether a key is set.
-	ipcMain.handle(
+	handle(
 		"studio:aiState",
 		(): AiState => ({
 			ok: true,
@@ -2050,7 +2076,7 @@ export function registerIpc(): void {
 		}),
 	);
 
-	ipcMain.handle("studio:saveAi", (_event, value: unknown): AiSaved => {
+	handle("studio:saveAi", (_event, value: unknown): AiSaved => {
 		const choice = writeAi(userData(), value);
 		return choice === null
 			? { ok: false, code: "invalidName" }
@@ -2058,7 +2084,7 @@ export function registerIpc(): void {
 	});
 
 	// How many picture pages a scan reads at once (task 350), kept per computer.
-	ipcMain.handle("studio:ocrSettings", (): OcrSettingsView => {
+	handle("studio:ocrSettings", (): OcrSettingsView => {
 		const cores = cpus().length;
 		return {
 			workers: readOcrSettings(userData()).workers,
@@ -2067,19 +2093,19 @@ export function registerIpc(): void {
 		};
 	});
 
-	ipcMain.handle("studio:saveOcrSettings", (_event, workers: unknown): Done => {
+	handle("studio:saveOcrSettings", (_event, workers: unknown): Done => {
 		const settings = writeOcrSettings(userData(), workers);
 		return settings === null
 			? { ok: false, code: "invalidName" }
 			: { ok: true };
 	});
 
-	ipcMain.handle("studio:clearKey", (): Done => {
+	handle("studio:clearKey", (): Done => {
 		clearKey(userData());
 		return { ok: true };
 	});
 
-	ipcMain.handle("studio:testKey", async (): Promise<Done> => {
+	handle("studio:testKey", async (): Promise<Done> => {
 		const key = loadKey(userData(), secrets);
 		// No key, or a key this computer can't read: the page learns only which of the two.
 		if (key === null) return { ok: false, code: "noKey" };
@@ -2090,7 +2116,7 @@ export function registerIpc(): void {
 		return { ok: false, code: "refused" };
 	});
 
-	ipcMain.handle(
+	handle(
 		"studio:saveNoteSettings",
 		(
 			_event,
@@ -2104,7 +2130,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:prepareJob",
 		(event, root: unknown, ids: unknown, tool: unknown): JobMade => {
 			const where = text(root, 400);
@@ -2126,7 +2152,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:collectJob",
 		async (event, root: unknown, name: unknown): Promise<JobCollected> => {
 			const where = text(root, 400);
@@ -2155,7 +2181,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:deleteJob",
 		async (event, root: unknown, name: unknown): Promise<Done> => {
 			const where = text(root, 400);
@@ -2183,7 +2209,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle("studio:copyText", (_event, value: unknown): Done => {
+	handle("studio:copyText", (_event, value: unknown): Done => {
 		const copy = text(value, 20_000);
 		if (copy === "") return failure("invalidName");
 		clipboard.writeText(copy);
@@ -2192,16 +2218,16 @@ export function registerIpc(): void {
 
 	// The changes tab (task 158). Every call takes a project the author opened and a target the
 	// model knows; none of them takes or returns the key, and none takes a path.
-	ipcMain.handle(
+	handle(
 		"studio:changesState",
-		(event, root: unknown): ChangesState => {
+		async (event, root: unknown): Promise<ChangesState> => {
 			const where = text(root, 400);
 			if (!allowed(event, where)) return notOpen();
 			const model = readModel(where);
 			if (!model.ok) return model;
 			const files = readFiles(where);
 			if (!files.ok) return files;
-			const sets = readChangeSets(where, model.model, files.files);
+			const sets = await readChangeSets(where, model.model, files.files);
 			if (!sets.ok) return sets;
 			const noted = noteIds(where);
 			// The register indexed once by course, so a full school pays one pass instead of one
@@ -2369,7 +2395,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:unitsPlan",
 		async (
 			event,
@@ -2403,7 +2429,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:writeChanges",
 		async (
 			event,
@@ -2446,7 +2472,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:prepareUnitsJob",
 		(event, root: unknown, targets: unknown, tool: unknown): JobMade => {
 			const where = text(root, 400);
@@ -2490,7 +2516,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:collectUnitsJob",
 		async (event, root: unknown, name: unknown): Promise<ChangesCollected> => {
 			const where = text(root, 400);
@@ -2525,7 +2551,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:deleteUnitsJob",
 		async (event, root: unknown, name: unknown): Promise<Done> => {
 			const where = text(root, 400);
@@ -2552,9 +2578,9 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:acceptChanges",
-		(
+		async (
 			event,
 			root: unknown,
 			grade: unknown,
@@ -2563,7 +2589,7 @@ export function registerIpc(): void {
 			period: unknown,
 			unit: unknown,
 			lesson: unknown,
-		): Done => {
+		): Promise<Done> => {
 			const where = text(root, 400);
 			if (!allowed(event, where)) return notOpen();
 			const context = changeContext(where, grade, subject, language, period);
@@ -2584,6 +2610,7 @@ export function registerIpc(): void {
 					: wantedLesson === undefined
 						? { kind: "unit", unit: wantedUnit }
 						: { kind: "lesson", unit: wantedUnit, lesson: wantedLesson };
+			await yieldToMain();
 			const accepted = acceptChange({
 				root: where,
 				model: context.model,
@@ -2591,48 +2618,55 @@ export function registerIpc(): void {
 				target: context.target,
 				choice,
 			});
+			await yieldToMain();
 			if (!accepted.ok) return accepted;
 			return { ok: true };
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:rejectChanges",
-		(
+		async (
 			event,
 			root: unknown,
 			grade: unknown,
 			subject: unknown,
 			language: unknown,
 			period: unknown,
-		): Done => {
+		): Promise<Done> => {
 			const where = text(root, 400);
 			if (!allowed(event, where)) return notOpen();
 			const context = changeContext(where, grade, subject, language, period);
 			if ("ok" in context) return context;
-			return rejectChange(where, context.target);
+			await yieldToMain();
+			const rejected = rejectChange(where, context.target);
+			await yieldToMain();
+			return rejected;
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:deleteChanges",
-		(
+		async (
 			event,
 			root: unknown,
 			grade: unknown,
 			subject: unknown,
 			language: unknown,
 			period: unknown,
-		): Done => {
+		): Promise<Done> => {
 			const where = text(root, 400);
 			if (!allowed(event, where)) return notOpen();
 			const context = changeContext(where, grade, subject, language, period);
 			if ("ok" in context) return context;
-			return deleteChange(where, context.target);
+			await yieldToMain();
+			const deleted = deleteChange(where, context.target);
+			await yieldToMain();
+			return deleted;
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:saveUnitsSettings",
 		(
 			_event,
@@ -2648,7 +2682,7 @@ export function registerIpc(): void {
 
 	// The exams step (task 177): one request per course, the same key, limit and rules cache as
 	// the units step. The page sends only a grade and a subject; every path is built here.
-	ipcMain.handle(
+	handle(
 		"studio:examsPlan",
 		async (
 			event,
@@ -2681,7 +2715,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:writeExams",
 		async (
 			event,
@@ -2723,7 +2757,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:prepareExamsJob",
 		(event, root: unknown, targets: unknown, tool: unknown): JobMade => {
 			const where = text(root, 400);
@@ -2766,7 +2800,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:collectExamsJob",
 		(event, root: unknown, name: unknown): ChangesCollected => {
 			const where = text(root, 400);
@@ -2792,7 +2826,7 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:deleteExamsJob",
 		async (event, root: unknown, name: unknown): Promise<Done> => {
 			const where = text(root, 400);
@@ -2819,9 +2853,9 @@ export function registerIpc(): void {
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:acceptExams",
-		(
+		async (
 			event,
 			root: unknown,
 			grade: unknown,
@@ -2829,7 +2863,7 @@ export function registerIpc(): void {
 			language: unknown,
 			exam: unknown,
 			paper: unknown,
-		): Done => {
+		): Promise<Done> => {
 			const where = text(root, 400);
 			if (!allowed(event, where)) return notOpen();
 			const context = examContext(where, grade, subject, language);
@@ -2844,6 +2878,7 @@ export function registerIpc(): void {
 				return failure("invalidName");
 			if (paper !== undefined && wantedPaper === undefined)
 				return failure("invalidName");
+			await yieldToMain();
 			const accepted = acceptExamChange({
 				root: where,
 				model: context.model,
@@ -2854,14 +2889,15 @@ export function registerIpc(): void {
 						? { kind: "all" }
 						: { kind: "paper", exam: wantedExam, paper: wantedPaper },
 			});
+			await yieldToMain();
 			if (!accepted.ok) return accepted;
 			return { ok: true };
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:fixExams",
-		(
+		async (
 			event,
 			root: unknown,
 			grade: unknown,
@@ -2869,7 +2905,7 @@ export function registerIpc(): void {
 			language: unknown,
 			path: unknown,
 			value: unknown,
-		): Done => {
+		): Promise<Done> => {
 			const where = text(root, 400);
 			if (!allowed(event, where)) return notOpen();
 			const context = examContext(where, grade, subject, language);
@@ -2884,7 +2920,8 @@ export function registerIpc(): void {
 						? value
 						: undefined;
 			if (wantedValue === undefined) return failure("invalidName");
-			return fixExamChange({
+			await yieldToMain();
+			const fixed = fixExamChange({
 				root: where,
 				model: context.model,
 				files: context.rows,
@@ -2892,40 +2929,48 @@ export function registerIpc(): void {
 				path: wantedPath,
 				value: wantedValue,
 			});
+			await yieldToMain();
+			return fixed;
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:rejectExams",
-		(
+		async (
 			event,
 			root: unknown,
 			grade: unknown,
 			subject: unknown,
 			language: unknown,
-		): Done => {
+		): Promise<Done> => {
 			const where = text(root, 400);
 			if (!allowed(event, where)) return notOpen();
 			const context = examContext(where, grade, subject, language);
 			if ("ok" in context) return context;
-			return rejectExamChange(where, context.target);
+			await yieldToMain();
+			const rejected = rejectExamChange(where, context.target);
+			await yieldToMain();
+			return rejected;
 		},
 	);
 
-	ipcMain.handle(
+	handle(
 		"studio:deleteExams",
-		(
+		async (
 			event,
 			root: unknown,
 			grade: unknown,
 			subject: unknown,
 			language: unknown,
-		): Done => {
+		): Promise<Done> => {
 			const where = text(root, 400);
 			if (!allowed(event, where)) return notOpen();
 			const context = examContext(where, grade, subject, language);
 			if ("ok" in context) return context;
-			return deleteExamChange(where, context.target);
+			await yieldToMain();
+			const deleted = deleteExamChange(where, context.target);
+			await yieldToMain();
+			return deleted;
 		},
 	);
 }

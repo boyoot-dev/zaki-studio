@@ -63,7 +63,7 @@ function median(times: number[]): number {
 }
 
 /** One measured call: its name, and the reply the page would get. */
-type BenchCall = { name: string; reply: () => unknown };
+type BenchCall = { name: string; reply: () => unknown | Promise<unknown> };
 
 /** The folder one level below the top, for the "one deep folder" call: the first grade's first subject. */
 function deepRel(root: string): string {
@@ -143,14 +143,15 @@ function calls(root: string, deep: string, userData: string): BenchCall[] {
 		ok: true,
 		...reportPage(root, 0, 200),
 	});
-	const changesList = () => {
+	const changesList = async () => {
 		// Mirror of the studio:changesState handler: every target of every course, its
 		// counts, and the sets waiting for review, with the register indexed once.
 		const read = readModel(root);
 		const files = readFiles(root);
 		const model = read.ok ? read.model : null;
 		const rows = files.ok ? files.files : [];
-		const sets = model === null ? null : readChangeSets(root, model, rows);
+		const sets =
+			model === null ? null : await readChangeSets(root, model, rows);
 		const setList = sets !== null && "sets" in sets ? sets.sets : [];
 		const noted = noteIds(root);
 		const byCourse = new Map<string, typeof rows>();
@@ -298,7 +299,7 @@ async function main(): Promise<void> {
 			let last: unknown = null;
 			for (let i = 0; i < 5; i += 1) {
 				const started = performance.now();
-				last = call.reply();
+				last = await call.reply();
 				times.push(performance.now() - started);
 			}
 			const kb = sizeOf(last) / 1024;

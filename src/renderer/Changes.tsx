@@ -51,6 +51,7 @@ function fileName(path: string): string {
 
 import { KINDS } from "../shared/register";
 import { CoverageLine } from "./Coverage";
+import { Spinner } from "./Spinner";
 import { WindowedList } from "./WindowedList";
 
 /** A word of the window, as the panel's helpers take it. */
@@ -820,7 +821,7 @@ function ExamSet({
 						disabled={busy !== null}
 						onClick={onReject}
 					>
-						{savingReject ? say("changes.saving") : say("changes.reject")}
+						{savingReject ? say("changes.rejecting") : say("changes.reject")}
 					</button>
 				</div>
 			</header>
@@ -989,6 +990,8 @@ export function Changes({
 	const lang = useLang();
 	const [state, setState] = useState<ChangesState | null>(null);
 	const [error, setError] = useState("");
+	// True while the review list is read again (task 358): the old list stays dimmed.
+	const [refreshing, setRefreshing] = useState(false);
 	// The paths of the files the pending sets' facts name, for the chips.
 	const [paths, setPaths] = useState<
 		Record<string, { path: string; size: number }>
@@ -1027,14 +1030,19 @@ export function Changes({
 
 	/** Reads the periods, the sets and the jobs; nothing is sent. */
 	const load = useCallback(async () => {
-		const next = await window.studio.changesState(root);
-		if (!next.ok) {
-			setError(failureText(lang, next));
-			onNotify(failureText(lang, next));
-			return;
+		setRefreshing(true);
+		try {
+			const next = await window.studio.changesState(root);
+			if (!next.ok) {
+				setError(failureText(lang, next));
+				onNotify(failureText(lang, next));
+				return;
+			}
+			setError("");
+			setState(next);
+		} finally {
+			setRefreshing(false);
 		}
-		setError("");
-		setState(next);
 	}, [lang, onNotify, root]);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey is the trigger — the project changed while this tab stayed open.
@@ -1429,10 +1437,12 @@ export function Changes({
 			: "";
 
 	if (state === null)
-		return (
-			<p className={error === "" ? "muted" : "issues"}>
-				{error === "" ? say("curriculum.loading") : error}
-			</p>
+		return error === "" ? (
+			<output className="refreshing-line">
+				<Spinner /> {say("changes.refreshing")}
+			</output>
+		) : (
+			<p className="issues">{error}</p>
 		);
 	if (!state.ok) return <p className="issues">{failureText(lang, state)}</p>;
 
@@ -1447,143 +1457,155 @@ export function Changes({
 
 			<section>
 				<h3>{say("changes.waiting")}</h3>
-				{/* One press for every proposal, when there is more than one: the owner's 30
-				    courses meant 30 presses (task 268). */}
-				{sets.length >= 2 && (
-					<div className="notes-row">
-						<button
-							type="button"
-							className="btn"
-							disabled={busy !== null}
-							onClick={() => void busily("accept:every", acceptEverything)}
-						>
-							{accepting === null
-								? say("changes.acceptEvery", { n: sets.length })
-								: say("changes.accepting", {
-										done: accepting.done,
-										total: accepting.total,
-									})}
-						</button>
-					</div>
+				{refreshing && accepting === null && (
+					<output className="refreshing-line">
+						<Spinner /> {say("changes.refreshing")}
+					</output>
 				)}
-				{sets.length === 0 ? (
-					<p className="muted">{say("changes.none")}</p>
-				) : (
-					sets.map((set) =>
-						set.kind === "exams" ? (
-							<ExamSet
-								key={set.key}
-								set={set}
-								paths={paths}
-								lang={lang}
-								say={say}
-								busy={busy}
-								onOpenFile={onOpenFile}
-								onAccept={(exam, paper) =>
-									void busily(
-										acceptKey(
-											set,
-											paper === undefined
-												? undefined
-												: `paper:${exam}.${paper}`,
-										),
-										() => acceptExam(set, exam, paper),
-									)
-								}
-								onFix={(exam, fix) => void fixExam(set, exam, fix)}
-								onReject={() =>
-									void busily(`reject:${set.key}`, () => rejectExam(set))
-								}
-							/>
-						) : (
-							<section key={set.key} className="notes-actions">
-								<header className="new-head change-head">
-									<div>
-										<h3 dir="auto">
-											{gradeLabel(lang, set.grade)} · {subjectName(set, lang)} ·{" "}
-											{periodName(project.periods, set.period, lang)}
-										</h3>
-										<p className="muted">
-											{say(
-												set.source === "job"
-													? "changes.from.job"
-													: "changes.from.key",
-											)}{" "}
-											· {set.at} · {set.model}
-										</p>
-										{set.request !== "" && (
-											<p className="asked" dir="auto">
-												{say("ask.youAsked", { text: set.request })}
-											</p>
-										)}
-									</div>
-									<div className="notes-row">
-										<button
-											type="button"
-											className="btn"
-											disabled={busy !== null}
-											onClick={() =>
-												void busily(acceptKey(set), () => accept(set))
-											}
-										>
-											{busy === acceptKey(set)
-												? say("changes.saving")
-												: say("changes.acceptAll")}
-										</button>
-										<button
-											type="button"
-											className="btn btn-quiet btn-danger"
-											disabled={busy !== null}
-											onClick={() =>
-												void busily(`reject:${set.key}`, () => reject(set))
-											}
-										>
-											{busy === `reject:${set.key}`
-												? say("changes.saving")
-												: say("changes.reject")}
-										</button>
-									</div>
-								</header>
-								{/* Below the header, full width: a long list of unused pages no longer
-								    pushes the buttons down (task 268). */}
-								{set.coverage !== undefined && (
-									<CoverageLine
-										coverage={set.coverage}
-										onOpenFile={onOpenFile}
-									/>
-								)}
-								{set.units.map((review) => (
-									<UnitPair
-										key={review.number}
-										review={review}
-										reviewSet={set}
-										paths={paths}
-										say={say}
-										busy={busy}
-										setKey={set.key}
-										onAccept={(unit, lesson) =>
-											void busily(
-												acceptKey(
-													set,
-													lesson === undefined
-														? `unit:${unit}`
-														: `lesson:${unit}.${lesson}`,
-												),
-												() => accept(set, unit, lesson),
-											)
-										}
-									/>
-								))}
-								<SetNotes
+				<div
+					className={
+						refreshing ? "changes-list changes-refreshing" : "changes-list"
+					}
+					aria-busy={refreshing || undefined}
+				>
+					{/* One press for every proposal, when there is more than one: the owner's 30
+					    courses meant 30 presses (task 268). */}
+					{sets.length >= 2 && (
+						<div className="notes-row">
+							<button
+								type="button"
+								className="btn"
+								disabled={busy !== null}
+								onClick={() => void busily("accept:every", acceptEverything)}
+							>
+								{accepting === null
+									? say("changes.acceptEvery", { n: sets.length })
+									: say("changes.accepting", {
+											done: accepting.done,
+											total: accepting.total,
+										})}
+							</button>
+						</div>
+					)}
+					{sets.length === 0 ? (
+						<p className="muted">{say("changes.none")}</p>
+					) : (
+						sets.map((set) =>
+							set.kind === "exams" ? (
+								<ExamSet
+									key={set.key}
 									set={set}
 									paths={paths}
+									lang={lang}
 									say={say}
+									busy={busy}
 									onOpenFile={onOpenFile}
+									onAccept={(exam, paper) =>
+										void busily(
+											acceptKey(
+												set,
+												paper === undefined
+													? undefined
+													: `paper:${exam}.${paper}`,
+											),
+											() => acceptExam(set, exam, paper),
+										)
+									}
+									onFix={(exam, fix) => void fixExam(set, exam, fix)}
+									onReject={() =>
+										void busily(`reject:${set.key}`, () => rejectExam(set))
+									}
 								/>
-							</section>
-						),
-					)
-				)}
+							) : (
+								<section key={set.key} className="notes-actions">
+									<header className="new-head change-head">
+										<div>
+											<h3 dir="auto">
+												{gradeLabel(lang, set.grade)} · {subjectName(set, lang)}{" "}
+												· {periodName(project.periods, set.period, lang)}
+											</h3>
+											<p className="muted">
+												{say(
+													set.source === "job"
+														? "changes.from.job"
+														: "changes.from.key",
+												)}{" "}
+												· {set.at} · {set.model}
+											</p>
+											{set.request !== "" && (
+												<p className="asked" dir="auto">
+													{say("ask.youAsked", { text: set.request })}
+												</p>
+											)}
+										</div>
+										<div className="notes-row">
+											<button
+												type="button"
+												className="btn"
+												disabled={busy !== null}
+												onClick={() =>
+													void busily(acceptKey(set), () => accept(set))
+												}
+											>
+												{busy === acceptKey(set)
+													? say("changes.saving")
+													: say("changes.acceptAll")}
+											</button>
+											<button
+												type="button"
+												className="btn btn-quiet btn-danger"
+												disabled={busy !== null}
+												onClick={() =>
+													void busily(`reject:${set.key}`, () => reject(set))
+												}
+											>
+												{busy === `reject:${set.key}`
+													? say("changes.rejecting")
+													: say("changes.reject")}
+											</button>
+										</div>
+									</header>
+									{/* Below the header, full width: a long list of unused pages no longer
+									    pushes the buttons down (task 268). */}
+									{set.coverage !== undefined && (
+										<CoverageLine
+											coverage={set.coverage}
+											onOpenFile={onOpenFile}
+										/>
+									)}
+									{set.units.map((review) => (
+										<UnitPair
+											key={review.number}
+											review={review}
+											reviewSet={set}
+											paths={paths}
+											say={say}
+											busy={busy}
+											setKey={set.key}
+											onAccept={(unit, lesson) =>
+												void busily(
+													acceptKey(
+														set,
+														lesson === undefined
+															? `unit:${unit}`
+															: `lesson:${unit}.${lesson}`,
+													),
+													() => accept(set, unit, lesson),
+												)
+											}
+										/>
+									))}
+									<SetNotes
+										set={set}
+										paths={paths}
+										say={say}
+										onOpenFile={onOpenFile}
+									/>
+								</section>
+							),
+						)
+					)}
+				</div>
 			</section>
 
 			<section>
