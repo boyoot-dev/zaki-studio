@@ -274,13 +274,14 @@ export type BookCollected = {
  * against them), then the change sets from build/out/, whose sources may only name the files
  * the job carried.
  */
-export function collectBookJob(input: {
+export async function collectBookJob(input: {
 	root: string;
 	model: CurriculumModel;
 	files: readonly FileRow[];
 	name: string;
 	today: Date;
-}): BookCollected | Failure {
+	onProgress?: (done: number, total: number, stage: "notes" | "units") => void;
+}): Promise<BookCollected | Failure> {
 	const name = validJobName(input.name);
 	if (name === null) return failure("invalidName");
 	const folder = safePath(input.root, `${JOBS_DIR}/${name}`);
@@ -294,7 +295,12 @@ export function collectBookJob(input: {
 	if (existsSync(read)) {
 		if (!realFolder(read) || !realFolder(join(read, "out")))
 			return failure("unreadable");
-		const got = collectNotesFrom(input.root, read, input.today);
+		const got = await collectNotesFrom(
+			input.root,
+			read,
+			input.today,
+			(done, total) => input.onProgress?.(done, total, "notes"),
+		);
 		if ("ok" in got) return got;
 		notes = got;
 	}
@@ -303,7 +309,7 @@ export function collectBookJob(input: {
 	if (!realFolder(build) || !realFolder(join(build, "out")))
 		return failure("unreadable");
 	const carried = new Set(record.ids);
-	const units = collectUnitsFrom({
+	const units = await collectUnitsFrom({
 		root: input.root,
 		model: input.model,
 		files: input.files.filter((row) => carried.has(row.id)),
@@ -311,6 +317,7 @@ export function collectBookJob(input: {
 		today: input.today,
 		folder: build,
 		strictSources: true,
+		onProgress: (done, total) => input.onProgress?.(done, total, "units"),
 	});
 	if ("ok" in units) return units;
 	return { ok: true, notes, units };

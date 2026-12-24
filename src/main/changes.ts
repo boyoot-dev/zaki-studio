@@ -77,12 +77,7 @@ import {
 import { rowPeriodIds } from "../shared/terms.ts";
 import { safePath } from "./files.ts";
 import { freeJobName, JOBS_DIR, jobRecord, realFolder } from "./job.ts";
-import {
-	readPageCount,
-	readPageText,
-	readTextFile,
-	writeModel,
-} from "./model.ts";
+import { pageReader, readTextFile, writeModel } from "./model.ts";
 import {
 	type NoteSettings,
 	noteIds,
@@ -206,6 +201,7 @@ export function givenFor(
 	files: readonly FileRow[],
 	target: Target,
 	allowNewUnits = false,
+	reader = pageReader(root),
 ) {
 	const course =
 		targetCourse(model, target) ??
@@ -216,8 +212,8 @@ export function givenFor(
 		allowNewUnits,
 		taken: new Set(course.units.map((unit) => unit.number)),
 		files,
-		page: (id: string, page: number) => readPageText(root, id, page),
-		pages: (id: string) => readPageCount(root, id),
+		page: (id: string, page: number) => reader.page(id, page),
+		pages: (id: string) => reader.pages(id),
 	};
 }
 
@@ -426,6 +422,7 @@ export function readChangeSets(
 	files: readonly FileRow[],
 ): { ok: true; sets: ChangeReview[] } | Failure {
 	const sets: ChangeReview[] = [];
+	const reader = pageReader(root);
 	for (const name of storedNames(root)) {
 		const path = safePath(root, `${CHANGES_DIR}/${name}`);
 		const stored = storedAt(path);
@@ -511,6 +508,7 @@ export function readChangeSets(
 			files,
 			target,
 			stored.newUnits === true,
+			reader,
 		);
 		const base = {
 			...common,
@@ -609,12 +607,13 @@ export function saveChangeSet(
 	request?: string,
 	/** The register ids of the notes the set was built from (task 268). */
 	builtFrom?: readonly string[],
+	reader = pageReader(root),
 ): Failure | { ok: true } {
 	// A set written for a period with no unit yet may still add its units after the author has
 	// accepted one of them; the set on disk remembers that it was made that way.
 	const known = readStored(root, target);
 	const allowNewUnits = known?.newUnits === true;
-	const given = givenFor(root, model, files, target, allowNewUnits);
+	const given = givenFor(root, model, files, target, allowNewUnits, reader);
 	const parsed = parseChangeSet(set, given);
 	if (!parsed.ok) return failure("refused", parsed.issue);
 	return saveStored(root, target, {
@@ -962,6 +961,7 @@ export type CollectUnitsInput = {
 	files: readonly FileRow[];
 	name: string;
 	today: Date;
+	onProgress?: (done: number, total: number) => void;
 };
 
 /**
@@ -984,9 +984,9 @@ function carriedNotes(folder: string, course: string): string[] | undefined {
  * Reads a units job's out/ folder and keeps every change set that passes the checks. A period
  * that already has a pending set is skipped, so collecting twice writes nothing twice.
  */
-export function collectUnitsJob(
+export async function collectUnitsJob(
 	input: CollectUnitsInput,
-): UnitsCollected | Failure {
+): Promise<UnitsCollected | Failure> {
 	const name = validJobName(input.name);
 	if (name === null) return failure("invalidName");
 	const folder = safePath(input.root, `${JOBS_DIR}/${name}`);
@@ -1021,9 +1021,9 @@ export function jobRequest(
  * files. With `strictSources` (a book job) a set with any source outside those files is
  * refused whole: its sources must be the notes the job carried (task 246).
  */
-export function collectUnitsFrom(
+export async function collectUnitsFrom(
 	input: CollectUnitsInput & { folder: string; strictSources?: boolean },
-): UnitsCollected | Failure {
+): Promise<UnitsCollected | Failure> {
 	const folder = input.folder;
 	const record = jobRecord(folder);
 	if (record?.kind !== "units") return failure("invalidName");
@@ -1041,6 +1041,7 @@ export function collectUnitsFrom(
 			return [[course.folder, target] as const];
 		}),
 	);
+	const reader = pageReader(input.root);
 	const outcome: UnitsCollected = { collected: [], skipped: [], refused: [] };
 	let entries: string[] = [];
 	try {
@@ -1048,80 +1049,96 @@ export function collectUnitsFrom(
 	} catch {
 		return failure("unreadable");
 	}
+	const total = entries.length;
+	let done = 0;
 	for (const entry of entries) {
-		const path = join(folder, "out", entry);
-		let info: ReturnType<typeof lstatSync>;
 		try {
-			info = lstatSync(path, { bigint: true });
-		} catch {
-			outcome.refused.push({ name: entry, code: "notFile" });
-			continue;
-		}
-		if (info.isSymbolicLink()) {
-			outcome.refused.push({ name: entry, code: "link" });
-			continue;
-		}
-		if (!info.isFile()) {
-			outcome.refused.push({ name: entry, code: "notFile" });
-			continue;
-		}
-		if (Number(info.size) >= MAX_CHANGE_BYTES) {
-			outcome.refused.push({ name: entry, code: "tooLarge" });
-			continue;
-		}
-		const target = /^(.+)\.json$/.exec(entry)?.[1];
-		const wanted = target === undefined ? undefined : folders.get(target);
-		if (target === undefined || wanted === undefined) {
-			outcome.refused.push({ name: entry, code: "name" });
-			continue;
-		}
-		let text: string;
-		try {
-			text = new TextDecoder("utf-8", { fatal: true }).decode(
-				new Uint8Array(readFileSync(path)),
+			const path = join(folder, "out", entry);
+			let info: ReturnType<typeof lstatSync>;
+			try {
+				info = lstatSync(path, { bigint: true });
+			} catch {
+				outcome.refused.push({ name: entry, code: "notFile" });
+				continue;
+			}
+			if (info.isSymbolicLink()) {
+				outcome.refused.push({ name: entry, code: "link" });
+				continue;
+			}
+			if (!info.isFile()) {
+				outcome.refused.push({ name: entry, code: "notFile" });
+				continue;
+			}
+			if (Number(info.size) >= MAX_CHANGE_BYTES) {
+				outcome.refused.push({ name: entry, code: "tooLarge" });
+				continue;
+			}
+			const target = /^(.+)\.json$/.exec(entry)?.[1];
+			const wanted = target === undefined ? undefined : folders.get(target);
+			if (target === undefined || wanted === undefined) {
+				outcome.refused.push({ name: entry, code: "name" });
+				continue;
+			}
+			let text: string;
+			try {
+				text = new TextDecoder("utf-8", { fatal: true }).decode(
+					new Uint8Array(readFileSync(path)),
+				);
+			} catch {
+				outcome.refused.push({ name: entry, code: "notUtf8" });
+				continue;
+			}
+			let value: unknown;
+			try {
+				value = JSON.parse(text);
+			} catch {
+				outcome.refused.push({ name: entry, code: "invalid" });
+				continue;
+			}
+			const given = givenFor(
+				input.root,
+				input.model,
+				input.files,
+				wanted,
+				false,
+				reader,
 			);
-		} catch {
-			outcome.refused.push({ name: entry, code: "notUtf8" });
-			continue;
+			const parsed = parseChangeSet(value, given);
+			const outside =
+				(input.strictSources === true &&
+					parsed.ok &&
+					parsed.refused.some((item) => /\.sources\[\d+\]$/.test(item.path))) ||
+				(asked !== null && requestScope(value, asked.unit) !== null);
+			if (!parsed.ok || outside) {
+				outcome.refused.push({ name: entry, code: "invalid" });
+				continue;
+			}
+			const existing = readStored(input.root, wanted);
+			if (existing !== null && existing.state === "pending") {
+				outcome.skipped.push(target ?? entry);
+				continue;
+			}
+			const saved = saveChangeSet(
+				input.root,
+				input.model,
+				input.files,
+				wanted,
+				value,
+				"job",
+				jobModel(record.tool),
+				input.today,
+				asked?.text,
+				// The notes the job's course folder carried: the files the set was built from.
+				carriedNotes(folder, target),
+				reader,
+			);
+			if (saved.ok) outcome.collected.push(target ?? entry);
+			else outcome.refused.push({ name: entry, code: "invalid" });
+		} finally {
+			done += 1;
+			input.onProgress?.(done, total);
+			await new Promise((r) => setImmediate(r));
 		}
-		let value: unknown;
-		try {
-			value = JSON.parse(text);
-		} catch {
-			outcome.refused.push({ name: entry, code: "invalid" });
-			continue;
-		}
-		const given = givenFor(input.root, input.model, input.files, wanted);
-		const parsed = parseChangeSet(value, given);
-		const outside =
-			(input.strictSources === true &&
-				parsed.ok &&
-				parsed.refused.some((item) => /\.sources\[\d+\]$/.test(item.path))) ||
-			(asked !== null && requestScope(value, asked.unit) !== null);
-		if (!parsed.ok || outside) {
-			outcome.refused.push({ name: entry, code: "invalid" });
-			continue;
-		}
-		const existing = readStored(input.root, wanted);
-		if (existing !== null && existing.state === "pending") {
-			outcome.skipped.push(target ?? entry);
-			continue;
-		}
-		const saved = saveChangeSet(
-			input.root,
-			input.model,
-			input.files,
-			wanted,
-			value,
-			"job",
-			jobModel(record.tool),
-			input.today,
-			asked?.text,
-			// The notes the job's course folder carried: the files the set was built from.
-			carriedNotes(folder, target),
-		);
-		if (saved.ok) outcome.collected.push(target ?? entry);
-		else outcome.refused.push({ name: entry, code: "invalid" });
 	}
 	return outcome;
 }

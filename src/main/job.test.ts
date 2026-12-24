@@ -205,10 +205,10 @@ describe("collecting a job's notes", () => {
 		writeFileSync(join(folder, "out", name), bytes);
 	}
 
-	it("keeps a good note, with the header the job folder way writes", () => {
+	it("keeps a good note, with the header the job folder way writes", async () => {
 		const folder = job();
 		out(folder, `${ID}.md`, noteBody());
-		const got = collectJob({
+		const got = await collectJob({
 			root: project,
 			name: "2026-11-13-0830",
 			today: TODAY,
@@ -228,11 +228,32 @@ describe("collecting a job's notes", () => {
 		expect(note).toContain("## What it covers");
 	});
 
-	it("joins a file's parts as notes.py joins them, and needs the first part", () => {
+	it("reports progress once per entry with the total in out/", async () => {
+		const folder = job();
+		out(folder, `${ID}.md`, noteBody());
+		out(folder, "note.md", noteBody());
+		out(folder, `${OTHER}.md`, noteBody());
+		const calls: [number, number][] = [];
+		const got = await collectJob({
+			root: project,
+			name: "2026-11-13-0830",
+			today: TODAY,
+			onProgress: (done, total) => calls.push([done, total]),
+		});
+		if ("ok" in got) throw new Error("collecting failed");
+		expect(got.collected).toEqual([OTHER, ID]);
+		expect(calls).toEqual([
+			[1, 3],
+			[2, 3],
+			[3, 3],
+		]);
+	});
+
+	it("joins a file's parts as notes.py joins them, and needs the first part", async () => {
 		const folder = job();
 		out(folder, `${ID}.md`, noteBody("a"));
 		out(folder, `${ID}.part2.md`, noteBody("b"));
-		const got = collectJob({
+		const got = await collectJob({
 			root: project,
 			name: "2026-11-13-0830",
 			today: TODAY,
@@ -243,7 +264,7 @@ describe("collecting a job's notes", () => {
 		expect(note.indexOf("aaaa")).toBeLessThan(note.indexOf("bbbb"));
 
 		out(folder, `${OTHER}.part2.md`, noteBody("c"));
-		const second = collectJob({
+		const second = await collectJob({
 			root: project,
 			name: "2026-11-13-0830",
 			today: TODAY,
@@ -255,7 +276,7 @@ describe("collecting a job's notes", () => {
 		});
 	});
 
-	it("refuses a wrong name, a link, a folder, a file over 300 KB, bad bytes and a short note", () => {
+	it("refuses a wrong name, a link, a folder, a file over 300 KB, bad bytes and a short note", async () => {
 		const folder = job();
 		out(folder, "note.md", noteBody());
 		out(folder, "abcdef012345.part1.md", noteBody());
@@ -269,7 +290,7 @@ describe("collecting a job's notes", () => {
 			join(folder, "out", `${OTHER}.md`),
 			new Uint8Array([0xff, 0xfe, 0xfd]),
 		);
-		const got = collectJob({
+		const got = await collectJob({
 			root: project,
 			name: "2026-11-13-0830",
 			today: TODAY,
@@ -293,7 +314,7 @@ describe("collecting a job's notes", () => {
 		expect(kept).toEqual([]);
 	});
 
-	it("refuses a link and a short note", () => {
+	it("refuses a link and a short note", async () => {
 		const folder = job();
 		out(folder, `${OTHER}.md`, "too short");
 		let linked = false;
@@ -306,7 +327,7 @@ describe("collecting a job's notes", () => {
 		} catch {
 			// Windows may not allow a link without Developer Mode; the pure test pins the rule.
 		}
-		const got = collectJob({
+		const got = await collectJob({
 			root: project,
 			name: "2026-11-13-0830",
 			today: TODAY,
@@ -320,7 +341,7 @@ describe("collecting a job's notes", () => {
 			expect(got.refused).toContainEqual({ name: `${ID}.md`, code: "link" });
 	});
 
-	it("refuses an out/ folder that is a junction to somewhere else", () => {
+	it("refuses an out/ folder that is a junction to somewhere else", async () => {
 		const folder = job();
 		const elsewhere = join(base, "elsewhere");
 		mkdirSync(elsewhere, { recursive: true });
@@ -328,7 +349,7 @@ describe("collecting a job's notes", () => {
 		rmSync(join(folder, "out"), { recursive: true, force: true });
 		// A junction needs no special rights on Windows, and is a plain link elsewhere.
 		symlinkSync(elsewhere, join(folder, "out"), "junction");
-		const got = collectJob({
+		const got = await collectJob({
 			root: project,
 			name: "2026-11-13-0830",
 			today: TODAY,
@@ -336,15 +357,15 @@ describe("collecting a job's notes", () => {
 		expect(got).toEqual({ ok: false, code: "unreadable" });
 	});
 
-	it("keeps an existing note, and collecting again writes nothing", () => {
+	it("keeps an existing note, and collecting again writes nothing", async () => {
 		const folder = job();
 		out(folder, `${ID}.md`, noteBody("first "));
-		collectJob({ root: project, name: "2026-11-13-0830", today: TODAY });
+		await collectJob({ root: project, name: "2026-11-13-0830", today: TODAY });
 		const before = readFileSync(join(project, NOTES_DIR, `${ID}.md`), "utf8");
 
 		out(folder, `${ID}.md`, noteBody("changed "));
 		out(folder, `${OTHER}.md`, noteBody());
-		const got = collectJob({
+		const got = await collectJob({
 			root: project,
 			name: "2026-11-13-0830",
 			today: TODAY,
@@ -357,12 +378,16 @@ describe("collecting a job's notes", () => {
 		);
 	});
 
-	it("refuses a job name the page made up", () => {
+	it("refuses a job name the page made up", async () => {
 		expect(
-			collectJob({ root: project, name: "../../Windows", today: TODAY }),
+			await collectJob({ root: project, name: "../../Windows", today: TODAY }),
 		).toMatchObject({ ok: false, code: "invalidName" });
 		expect(
-			collectJob({ root: project, name: "2026-11-13-9999", today: TODAY }),
+			await collectJob({
+				root: project,
+				name: "2026-11-13-9999",
+				today: TODAY,
+			}),
 		).toMatchObject({ ok: false, code: "missing" });
 	});
 });

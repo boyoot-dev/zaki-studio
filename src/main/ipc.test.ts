@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChangesState } from "../shared/api.ts";
 import type { FileRow } from "../shared/model.ts";
 import { NOTES_DIR } from "../shared/notes.ts";
+import { prepareJob } from "./job.ts";
 import { readFiles, writeFiles, writeModel } from "./model.ts";
 
 /** Everything the Electron fake keeps, made before the mock is hoisted. */
@@ -20,6 +21,8 @@ const fake = vi.hoisted(() => ({
 	userData: "",
 	studio: "",
 	answer: 1,
+	destroyed: false,
+	sent: [] as { channel: string; args: unknown[] }[],
 }));
 
 vi.mock("electron", () => ({
@@ -86,7 +89,13 @@ let project = "";
 
 /** A fake page, as the calls see their sender. */
 const page = {
-	sender: { id: 1, isDestroyed: () => false, send: () => {}, once: () => {} },
+	sender: {
+		id: 1,
+		isDestroyed: () => fake.destroyed,
+		send: (channel: string, ...args: unknown[]) =>
+			fake.sent.push({ channel, args }),
+		once: () => {},
+	},
 };
 
 /** Asks one channel and returns what the page would get. */
@@ -103,6 +112,8 @@ beforeEach(async () => {
 	fake.studio = join(import.meta.dirname, "..", "..");
 	fake.chosen = project;
 	fake.answer = 1;
+	fake.destroyed = false;
+	fake.sent = [];
 	mkdirSync(join(project, ".studio"), { recursive: true });
 	mkdirSync(fake.userData, { recursive: true });
 	writeFileSync(
@@ -190,7 +201,61 @@ beforeEach(async () => {
 afterEach(() => {
 	vi.unstubAllGlobals();
 	fake.handlers.clear();
+	fake.sent = [];
 	rmSync(base, { recursive: true, force: true });
+});
+
+describe("collecting progress (task 357)", () => {
+	/** A job with two files in out/; returns its name. */
+	function twoEntryJob(): string {
+		const made = prepareJob({
+			root: project,
+			rows: [row()],
+			ids: ["abcdef012345"],
+			curriculum: "kestrel",
+			rules: "The rules.\n",
+			tool: "claude-code",
+			now: new Date(2026, 10, 13, 8, 30),
+			text: () => "Words on the page.\n",
+		});
+		if (!made.ok) throw new Error(`not prepared: ${made.code}`);
+		writeFileSync(
+			join(made.path, "out", "abcdef012345.md"),
+			`Kind: sheet\n\n## What it covers\n${"x".repeat(250)}`,
+		);
+		writeFileSync(join(made.path, "out", "note.md"), "not a note");
+		return made.name;
+	}
+
+	it("sends progress to the sender and refuses a second collect at once", async () => {
+		const name = twoEntryJob();
+		const first = ask("studio:collectJob", project, name);
+		const second = await ask("studio:collectJob", project, name);
+		expect(second).toEqual({ ok: false, code: "unknown" });
+		expect(await first).toMatchObject({ ok: true, collected: 1 });
+		expect(
+			fake.sent
+				.filter((entry) => entry.channel === "studio:collectProgress")
+				.map((entry) => entry.args[0]),
+		).toEqual([
+			{ done: 1, total: 2, stage: "notes" },
+			{ done: 2, total: 2, stage: "notes" },
+		]);
+	});
+
+	it("sends no progress when the window is gone", async () => {
+		const name = twoEntryJob();
+		fake.destroyed = true;
+		try {
+			expect(await ask("studio:collectJob", project, name)).toMatchObject({
+				ok: true,
+				collected: 1,
+			});
+			expect(fake.sent).toEqual([]);
+		} finally {
+			fake.destroyed = false;
+		}
+	});
 });
 
 describe("how the author uses AI (task 244)", () => {

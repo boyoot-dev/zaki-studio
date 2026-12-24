@@ -217,7 +217,7 @@ describe("a book job", () => {
 		expect(listJobs(project, "book")).toHaveLength(1);
 	});
 
-	it("collects the notes, then the change set", () => {
+	it("collects the notes, then the change set", async () => {
 		const folder = prepare();
 		writeFileSync(
 			join(folder, "read", "out", `${NEW}.md`),
@@ -227,7 +227,7 @@ describe("a book job", () => {
 			join(folder, "build", "out", "7-science-en-year.json"),
 			JSON.stringify(changeSet(NEW)),
 		);
-		const got = collectBookJob({
+		const got = await collectBookJob({
 			root: project,
 			model: model(),
 			files: [row(READ), row(NEW)],
@@ -241,7 +241,38 @@ describe("a book job", () => {
 		expect(readStored(project, TARGET)?.state).toBe("pending");
 	});
 
-	it("refuses a change set whose sources are files the job never carried", () => {
+	it("reports each stage's progress once per entry", async () => {
+		const folder = prepare();
+		writeFileSync(
+			join(folder, "read", "out", `${NEW}.md`),
+			noteBody("Breathing."),
+		);
+		writeFileSync(
+			join(folder, "build", "out", "7-science-en-year.json"),
+			JSON.stringify(changeSet(NEW)),
+		);
+		writeFileSync(
+			join(folder, "build", "out", "note.json"),
+			JSON.stringify(changeSet(NEW)),
+		);
+		const calls: [number, number, "notes" | "units"][] = [];
+		const got = await collectBookJob({
+			root: project,
+			model: model(),
+			files: [row(READ), row(NEW)],
+			name: folder.split(/[\\/]/).pop() ?? "",
+			today: TODAY,
+			onProgress: (done, total, stage) => calls.push([done, total, stage]),
+		});
+		if (!got.ok) throw new Error(got.code);
+		expect(calls).toEqual([
+			[1, 1, "notes"],
+			[1, 2, "units"],
+			[2, 2, "units"],
+		]);
+	});
+
+	it("refuses a change set whose sources are files the job never carried", async () => {
 		const folder = prepare();
 		const other = row("0123456789ab");
 		writeTextFile(
@@ -253,7 +284,7 @@ describe("a book job", () => {
 			join(folder, "build", "out", "7-science-en-year.json"),
 			JSON.stringify(changeSet(other.id)),
 		);
-		const got = collectBookJob({
+		const got = await collectBookJob({
 			root: project,
 			model: model(),
 			// The register knows the file, but the job did not carry it.

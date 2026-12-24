@@ -555,6 +555,10 @@ const en = {
 	"changes.jobReady": "The job is ready for {n:courseFolder}.",
 	"changes.collect": "Collect",
 	"changes.collecting": "Collecting…",
+	// Collecting progress (task 357).
+	"collect.progress": "Collecting… {done} of {total}",
+	"collect.progressNotes": "Notes: Collecting… {done} of {total}",
+	"collect.progressUnits": "Units: Collecting… {done} of {total}",
 	"changes.saving": "Saving…",
 	"changes.collected": "Collected: {n:changeSet}.",
 	"changes.collectedSkipped":
@@ -1254,6 +1258,9 @@ const ar: Record<TextKey, string> = {
 	"changes.jobReady": "العمل جاهز لـ{n:courseFolder}.",
 	"changes.collect": "اجمع",
 	"changes.collecting": "جارٍ الجمع…",
+	"collect.progress": "جارٍ الجمع… {done} من {total}",
+	"collect.progressNotes": "الملاحظات: جارٍ الجمع… {done} من {total}",
+	"collect.progressUnits": "الوحدات: جارٍ الجمع… {done} من {total}",
 	"changes.saving": "جارٍ الحفظ…",
 	"changes.collected": "المجمّع: {n:changeSet}.",
 	"changes.collectedSkipped":

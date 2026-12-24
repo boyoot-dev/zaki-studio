@@ -8,6 +8,7 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 
 import type {
 	BookProgress,
+	CollectProgress,
 	NotesProgress,
 	ScanProgress,
 	StudioApi,
@@ -138,6 +139,14 @@ const api: StudioApi = {
 		) => callback(progress);
 		ipcRenderer.on("studio:bookProgress", listener);
 		return () => ipcRenderer.removeListener("studio:bookProgress", listener);
+	},
+	onCollectProgress: (callback) => {
+		const listener = (
+			_event: Electron.IpcRendererEvent,
+			progress: CollectProgress,
+		) => callback(progress);
+		ipcRenderer.on("studio:collectProgress", listener);
+		return () => ipcRenderer.removeListener("studio:collectProgress", listener);
 	},
 	roundsState: (root, grade, subject, language, period) =>
 		ipcRenderer.invoke(

@@ -10,6 +10,7 @@ import { costWords } from "../shared/ai";
 import type {
 	ChangesCollected,
 	ChangesState,
+	CollectProgress,
 	ExamsPlanView,
 	ExamTargetView,
 	JobMade,
@@ -1013,6 +1014,8 @@ export function Changes({
 	// The one action running now ("prepare", "collect:<job>", "accept:<set>|unit:2", …), so its
 	// button reads "Collecting…" or "Saving…" and the others wait (task 240).
 	const [busy, setBusy] = useState<string | null>(null);
+	const [collectProgress, setCollectProgress] =
+		useState<CollectProgress | null>(null);
 	// How far "accept all proposals" is (task 268): which one of how many, while it runs.
 	const [accepting, setAccepting] = useState<{
 		done: number;
@@ -1253,14 +1256,23 @@ export function Changes({
 	};
 
 	const collect = async (name: string) => {
-		const answer = await window.studio.collectUnitsJob(root, name);
-		if (!answer.ok) {
-			onNotify(failureText(lang, answer));
-			return;
+		setCollectProgress(null);
+		const stop = window.studio.onCollectProgress((progress) =>
+			setCollectProgress(progress),
+		);
+		try {
+			const answer = await window.studio.collectUnitsJob(root, name);
+			if (!answer.ok) {
+				onNotify(failureText(lang, answer));
+				return;
+			}
+			setCollected(answer);
+			onNotify(collectedText(answer, say));
+			await load();
+		} finally {
+			stop();
+			setCollectProgress(null);
 		}
-		setCollected(answer);
-		onNotify(collectedText(answer, say));
-		await load();
 	};
 
 	const removeJob = async (name: string) => {
@@ -1788,7 +1800,12 @@ export function Changes({
 											}
 										>
 											{busy === `collect:${job.name}`
-												? say("changes.collecting")
+												? collectProgress === null
+													? say("changes.collecting")
+													: say("collect.progress", {
+															done: collectProgress.done,
+															total: collectProgress.total,
+														})
 												: say("changes.collect")}
 										</button>
 										<button

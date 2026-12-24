@@ -13,6 +13,7 @@ import studioSubjects from "virtual:subjects";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { costWords } from "../shared/ai";
 import type {
+	CollectProgress,
 	JobCollected,
 	JobMade,
 	NotesPlan,
@@ -108,6 +109,8 @@ export function Notes({
 	const [collected, setCollected] = useState<JobCollected | null>(null);
 	// The job action running now ("prepare" or "collect:<job>"), so its button says so (task 240).
 	const [busy, setBusy] = useState<string | null>(null);
+	const [collectProgress, setCollectProgress] =
+		useState<CollectProgress | null>(null);
 	const [failed, setFailed] = useState<
 		{ id: string; path: string; reason: string }[]
 	>([]);
@@ -338,17 +341,26 @@ export function Notes({
 
 	/** Collects a job's notes, and says what was kept and what was refused. */
 	const collect = async (name: string) => {
-		const answer = await window.studio.collectJob(root, name);
-		if (!answer.ok) {
-			onNotify(failureText(lang, answer));
-			return;
+		setCollectProgress(null);
+		const stop = window.studio.onCollectProgress((progress) =>
+			setCollectProgress(progress),
+		);
+		try {
+			const answer = await window.studio.collectJob(root, name);
+			if (!answer.ok) {
+				onNotify(failureText(lang, answer));
+				return;
+			}
+			setCollected(answer);
+			setSelected(new Set());
+			setPlan(null);
+			onNotify(collectedText(answer, say));
+			await load();
+			onChanged();
+		} finally {
+			stop();
+			setCollectProgress(null);
 		}
-		setCollected(answer);
-		setSelected(new Set());
-		setPlan(null);
-		onNotify(collectedText(answer, say));
-		await load();
-		onChanged();
 	};
 
 	const removeJob = async (name: string) => {
@@ -719,7 +731,12 @@ export function Notes({
 										}
 									>
 										{busy === `collect:${job.name}`
-											? say("notes.collecting")
+											? collectProgress === null
+												? say("changes.collecting")
+												: say("collect.progress", {
+														done: collectProgress.done,
+														total: collectProgress.total,
+													})
 											: say("notes.collect")}
 									</button>
 									<button
