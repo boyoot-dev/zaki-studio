@@ -17,7 +17,13 @@ import {
 	stem,
 	words,
 } from "./changes.ts";
-import type { FileRow, ModelCourse, ModelFact } from "./model.ts";
+import type {
+	FileRow,
+	ModelCourse,
+	ModelFact,
+	ModelLesson,
+	ModelUnit,
+} from "./model.ts";
 import { emptyCourse } from "./model.ts";
 
 const ID = "9a010f4b4816";
@@ -685,6 +691,392 @@ describe("merging a set into the course", () => {
 		expect(review[0]?.proposed.title).toBe("Breathing");
 		expect(review[0]?.lessons[0]?.now?.title).toBe("Last year's title");
 		expect(review[0]?.lessons[0]?.proposed.title).toBe("The lungs");
+	});
+});
+
+describe("a lesson moved by a proposal", () => {
+	const period = "block-1";
+	const titles = [
+		"Computer basics",
+		"Input devices",
+		"Output devices",
+		"Storage",
+		"Software types",
+		"Operating systems",
+		"File management",
+		"Networks",
+		"Internet services",
+		"Cyber safety",
+	];
+
+	function title(lesson: number): string {
+		return titles[lesson - 1] ?? "";
+	}
+
+	function modelLesson(number: number, wording: string): ModelLesson {
+		return {
+			id: `l${number}`,
+			number,
+			title: wording,
+			skills: [{ id: `s${number}`, code: null, text: `skill ${number}` }],
+			facts:
+				number === 5
+					? [
+							{
+								text: "The author's note for lesson 5.",
+								sources: [`${ID}#p6`],
+								status: "draft",
+								own: true,
+							},
+						]
+					: [],
+			activity: null,
+		};
+	}
+
+	function modelUnit(number: number, lessons: ModelLesson[]): ModelUnit {
+		return {
+			id: `u${number}`,
+			number,
+			period,
+			title: `Unit ${number}`,
+			source: "provisional",
+			keywords: [],
+			evidence: [],
+			lessons,
+		};
+	}
+
+	function ictCourse(): ModelCourse {
+		return {
+			grade: 7,
+			subject: "science",
+			language: "en",
+			support: [],
+			examStyle: null,
+			exams: [],
+			units: [
+				modelUnit(
+					1,
+					titles.map((wording, i) => modelLesson(i + 1, wording)),
+				),
+				modelUnit(2, []),
+				modelUnit(3, []),
+			],
+		};
+	}
+
+	function cleanLesson(
+		number: number,
+		wording: string,
+		skill: number,
+	): Record<string, unknown> {
+		return {
+			number,
+			title: wording,
+			activity: null,
+			skills: [{ code: null, text: `skill ${skill}` }],
+			facts:
+				skill === 5
+					? [
+							{
+								text: "A new fact for lesson 5.",
+								sources: [`${ID}#p6`],
+							},
+						]
+					: [],
+		};
+	}
+
+	function proposedUnit(
+		number: number,
+		lessons: Record<string, unknown>[],
+	): Record<string, unknown> {
+		return {
+			number,
+			title: `Unit ${number}`,
+			source: "sheet",
+			keywords: [],
+			evidence: [],
+			lessons,
+		};
+	}
+
+	function ictUnits(): Record<string, unknown>[] {
+		const moved = (unit: number, old: number[]) =>
+			proposedUnit(
+				unit,
+				old.map((at, i) => cleanLesson(i + 1, title(at), at)),
+			);
+		return [
+			proposedUnit(
+				1,
+				[1, 2, 3, 4].map((at) => cleanLesson(at, title(at), at)),
+			),
+			moved(2, [5, 6, 7]),
+			moved(3, [8, 9, 10]),
+		];
+	}
+
+	function parseFor(
+		base: ModelCourse,
+		units: Record<string, unknown>[],
+	): CleanSet {
+		const parsed = parseChangeSet(
+			{
+				grade: 7,
+				subject: "science",
+				language: "en",
+				period,
+				units,
+				open: [],
+			},
+			{
+				target: { grade: 7, subject: "science", language: "en", period },
+				units: base.units,
+				files: [row(ID, 8)],
+				page: (id, page) => PAGES[id]?.[page] ?? "",
+				pages: (id) => Math.max(...Object.keys(PAGES[id] ?? {}).map(Number), 0),
+			},
+		);
+		if (!parsed.ok) throw new Error(parsed.issue);
+		return parsed.set;
+	}
+
+	it("moves the ICT lessons into the new units and keeps their ids, skills and own facts", () => {
+		const base = ictCourse();
+		const merged = mergeCourse(base, parseFor(base, ictUnits()), {
+			kind: "all",
+		});
+		const unit1 = merged.units.find((unit) => unit.number === 1);
+		const unit2 = merged.units.find((unit) => unit.number === 2);
+		const unit3 = merged.units.find((unit) => unit.number === 3);
+		expect(unit1?.lessons.map((lesson) => lesson.number)).toEqual([1, 2, 3, 4]);
+		expect(unit2?.lessons.map((lesson) => lesson.number)).toEqual([1, 2, 3]);
+		expect(unit3?.lessons.map((lesson) => lesson.number)).toEqual([1, 2, 3]);
+		expect(unit1?.lessons.map((lesson) => lesson.id)).toEqual([
+			"l1",
+			"l2",
+			"l3",
+			"l4",
+		]);
+		expect(unit2?.lessons.map((lesson) => lesson.id)).toEqual([
+			"l5",
+			"l6",
+			"l7",
+		]);
+		expect(unit3?.lessons.map((lesson) => lesson.id)).toEqual([
+			"l8",
+			"l9",
+			"l10",
+		]);
+		expect(unit2?.lessons.map((lesson) => lesson.skills[0]?.id)).toEqual([
+			"s5",
+			"s6",
+			"s7",
+		]);
+		expect(unit3?.lessons.map((lesson) => lesson.skills[0]?.id)).toEqual([
+			"s8",
+			"s9",
+			"s10",
+		]);
+		const lesson5 = unit2?.lessons[0];
+		expect(
+			lesson5?.facts.some(
+				(fact) => fact.own && fact.text === "The author's note for lesson 5.",
+			),
+		).toBe(true);
+		expect(
+			lesson5?.facts.some(
+				(fact) => !fact.own && fact.text === "A new fact for lesson 5.",
+			),
+		).toBe(true);
+		const ids = merged.units.flatMap((unit) =>
+			unit.lessons.map((lesson) => lesson.id),
+		);
+		expect(new Set(ids).size).toBe(ids.length);
+	});
+
+	it("moves only unit 2's lessons when only unit 2 is accepted", () => {
+		const base = ictCourse();
+		const merged = mergeCourse(base, parseFor(base, ictUnits()), {
+			kind: "unit",
+			unit: 2,
+		});
+		const unit1 = merged.units.find((unit) => unit.number === 1);
+		const unit2 = merged.units.find((unit) => unit.number === 2);
+		const unit3 = merged.units.find((unit) => unit.number === 3);
+		expect(unit1?.lessons.map((lesson) => lesson.id)).toEqual([
+			"l1",
+			"l2",
+			"l3",
+			"l4",
+			"l8",
+			"l9",
+			"l10",
+		]);
+		expect(unit1?.lessons.map((lesson) => lesson.number)).toEqual([
+			1, 2, 3, 4, 8, 9, 10,
+		]);
+		expect(unit2?.lessons.map((lesson) => lesson.id)).toEqual([
+			"l5",
+			"l6",
+			"l7",
+		]);
+		expect(unit2?.lessons.map((lesson) => lesson.number)).toEqual([1, 2, 3]);
+		expect(unit3?.lessons).toEqual([]);
+	});
+
+	it("moves one lesson when only that lesson is accepted", () => {
+		const base = ictCourse();
+		const merged = mergeCourse(base, parseFor(base, ictUnits()), {
+			kind: "lesson",
+			unit: 2,
+			lesson: 1,
+		});
+		const unit1 = merged.units.find((unit) => unit.number === 1);
+		const unit2 = merged.units.find((unit) => unit.number === 2);
+		expect(unit1?.lessons.map((lesson) => lesson.id)).toEqual([
+			"l1",
+			"l2",
+			"l3",
+			"l4",
+			"l6",
+			"l7",
+			"l8",
+			"l9",
+			"l10",
+		]);
+		expect(unit2?.lessons.map((lesson) => lesson.id)).toEqual(["l5"]);
+	});
+
+	it("keeps a lesson the proposal leaves out and does not move", () => {
+		const base = ictCourse();
+		const set = parseFor(base, [
+			proposedUnit(
+				1,
+				[1, 2, 3, 4].map((at) => cleanLesson(at, title(at), at)),
+			),
+		]);
+		const merged = mergeCourse(base, set, { kind: "all" });
+		const unit1 = merged.units.find((unit) => unit.number === 1);
+		expect(unit1?.lessons.map((lesson) => lesson.id)).toEqual([
+			"l1",
+			"l2",
+			"l3",
+			"l4",
+			"l5",
+			"l6",
+			"l7",
+			"l8",
+			"l9",
+			"l10",
+		]);
+		expect(unit1?.lessons[4]).toMatchObject({
+			id: "l5",
+			number: 5,
+			title: title(5),
+		});
+	});
+
+	it("does not move either of two current lessons with the same title", () => {
+		const base: ModelCourse = {
+			grade: 7,
+			subject: "science",
+			language: "en",
+			support: [],
+			examStyle: null,
+			exams: [],
+			units: [
+				modelUnit(1, [
+					{
+						id: "la",
+						number: 1,
+						title: "Same title",
+						skills: [{ id: "sa", code: null, text: "skill a" }],
+						facts: [],
+						activity: null,
+					},
+					{
+						id: "lb",
+						number: 2,
+						title: "Same title",
+						skills: [{ id: "sb", code: null, text: "skill b" }],
+						facts: [],
+						activity: null,
+					},
+				]),
+				modelUnit(2, []),
+			],
+		};
+		const set = parseFor(base, [
+			proposedUnit(2, [cleanLesson(1, "Same title", 1)]),
+		]);
+		const merged = mergeCourse(base, set, { kind: "all" });
+		const unit1 = merged.units.find((unit) => unit.number === 1);
+		const unit2 = merged.units.find((unit) => unit.number === 2);
+		expect(unit1?.lessons.map((lesson) => lesson.id)).toEqual(["la", "lb"]);
+		expect(unit2?.lessons).toHaveLength(1);
+		expect(["la", "lb"]).not.toContain(unit2?.lessons[0]?.id);
+	});
+
+	it("keeps ids when lessons are renumbered inside their unit", () => {
+		const base: ModelCourse = {
+			grade: 7,
+			subject: "science",
+			language: "en",
+			support: [],
+			examStyle: null,
+			exams: [],
+			units: [
+				modelUnit(1, [
+					{
+						id: "l1",
+						number: 1,
+						title: "First",
+						skills: [{ id: "s1", code: null, text: "skill 1" }],
+						facts: [],
+						activity: null,
+					},
+					{
+						id: "l2",
+						number: 2,
+						title: "Second",
+						skills: [{ id: "s2", code: null, text: "skill 2" }],
+						facts: [],
+						activity: null,
+					},
+					{
+						id: "l3",
+						number: 3,
+						title: "Third",
+						skills: [{ id: "s3", code: null, text: "skill 3" }],
+						facts: [],
+						activity: null,
+					},
+				]),
+			],
+		};
+		const set = parseFor(base, [
+			proposedUnit(1, [
+				cleanLesson(1, "First", 1),
+				cleanLesson(4, "Second", 2),
+				cleanLesson(5, "Third", 3),
+			]),
+		]);
+		const merged = mergeCourse(base, set, { kind: "all" });
+		const unit1 = merged.units.find((unit) => unit.number === 1);
+		expect(unit1?.lessons.map((lesson) => lesson.number)).toEqual([1, 4, 5]);
+		expect(unit1?.lessons.map((lesson) => lesson.id)).toEqual([
+			"l1",
+			"l2",
+			"l3",
+		]);
+		expect(unit1?.lessons.map((lesson) => lesson.skills[0]?.id)).toEqual([
+			"s1",
+			"s2",
+			"s3",
+		]);
 	});
 });
 
