@@ -17,7 +17,13 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { bookMinutes } from "../shared/book.ts";
 import type { CurriculumModel, FileRow } from "../shared/model.ts";
 import type { Target } from "../shared/targets.ts";
-import { buildWithKey, collectBookJob, prepareBookJob } from "./book.ts";
+import {
+	type BookCourse,
+	bookShape,
+	buildWithKey,
+	collectBookJob,
+	prepareBookJob,
+} from "./book.ts";
 import { readStored } from "./changes.ts";
 import { listJobs } from "./job.ts";
 import { writeFiles, writeModel, writeTextFile } from "./model.ts";
@@ -118,8 +124,28 @@ function changeSet(source: string): Record<string, unknown> {
 	};
 }
 
-const allowed = (period: string): Target | null =>
-	period === "year" ? { ...COURSE, period } : null;
+/** A made-up register row in another grade, subject, language or block. */
+function rowIn(
+	id: string,
+	grade: number,
+	subject: string,
+	language = "en",
+	block = "",
+): FileRow {
+	return {
+		...row(id),
+		path: `Grade ${grade}/${subject}/Books/${id}.pdf`,
+		grade,
+		subject,
+		language,
+		block,
+	};
+}
+
+const MATH: BookCourse = { grade: 8, subject: "math", language: "en" };
+
+const allowed = (course: BookCourse, period: string): Target | null =>
+	period === "year" ? { ...course, period } : null;
 
 let base = "";
 let project = "";
@@ -153,7 +179,7 @@ function prepare(): string {
 		root: project,
 		model: model(),
 		rows: [row(READ), row(NEW)],
-		course: COURSE,
+		courses: [COURSE],
 		allowed,
 		curriculum: "kestrel",
 		noteRules: "The note's rules.\n",
@@ -244,6 +270,38 @@ describe("a book job", () => {
 	});
 });
 
+describe("several courses", () => {
+	it("keeps the files and targets of both, in course order, and leaves a third course out", () => {
+		const math = rowIn("111111111111", 8, "math");
+		const third = rowIn("222222222222", 9, "physics");
+		const shape = bookShape(
+			model(),
+			[row(READ), math, third, row(NEW)],
+			[MATH, COURSE],
+			new Set([READ]),
+			allowed,
+		);
+		expect(shape.rows.map((entry) => entry.id)).toEqual([READ, math.id, NEW]);
+		expect(shape.toRead.map((entry) => entry.id)).toEqual([math.id, NEW]);
+		expect(shape.targets).toEqual([{ ...MATH, period: "year" }, TARGET]);
+		expect(shape.rows.some((entry) => entry.id === third.id)).toBe(false);
+		expect(shape.noTerm).toBe(0);
+	});
+
+	it("does not repeat a file or a target when a course is listed twice", () => {
+		const shape = bookShape(
+			model(),
+			[row(READ), row(READ), row(NEW)],
+			[COURSE, COURSE],
+			new Set(),
+			allowed,
+		);
+		expect(shape.rows.map((entry) => entry.id)).toEqual([READ, NEW]);
+		expect(shape.toRead.map((entry) => entry.id)).toEqual([READ, NEW]);
+		expect(shape.targets).toEqual([TARGET]);
+	});
+});
+
 describe("the time a build takes", () => {
 	it("counts the pages still to read and the periods, rounded up to 5 minutes", () => {
 		expect(bookMinutes(371, 1)).toBe(25);
@@ -271,7 +329,7 @@ describe("a build with a key", () => {
 			root: project,
 			model: model(),
 			rows: [row(READ), row(NEW)],
-			course: COURSE,
+			courses: [COURSE],
 			allowed,
 			curriculum: "kestrel",
 			noteRules: "The note's rules.\n",
@@ -310,7 +368,7 @@ describe("a build with a key", () => {
 			root: project,
 			model: model(),
 			rows: [row(READ), row(NEW)],
-			course: COURSE,
+			courses: [COURSE],
 			allowed,
 			curriculum: "kestrel",
 			noteRules: "The note's rules.\n",

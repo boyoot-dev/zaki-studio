@@ -562,3 +562,58 @@ describe("a course in another language (task 228)", () => {
 		).toMatchObject({ newCourse: true, units: 0, files: 1, notes: 1 });
 	});
 });
+
+describe("building every course in one go (task 356)", () => {
+	it("refuses an empty list and a list of only unknown entries", async () => {
+		for (const channel of [
+			"studio:bookPlan",
+			"studio:prepareBook",
+			"studio:buildBook",
+		]) {
+			expect(await ask(channel, project, [])).toEqual({
+				ok: false,
+				code: "missing",
+			});
+			expect(
+				await ask(channel, project, [
+					{ grade: 3, subject: "astrology", language: "en" },
+				]),
+			).toEqual({ ok: false, code: "missing" });
+			expect(
+				await ask(channel, project, [
+					{ grade: "3", subject: "math", language: "en" },
+					{ grade: 3, subject: "math", language: "english" },
+					{ grade: 20, subject: "math", language: "en" },
+				]),
+			).toEqual({ ok: false, code: "missing" });
+		}
+	});
+
+	it("plans several courses at once, dropping repeats and unknown entries", async () => {
+		expect(
+			writeFiles(project, [
+				{ ...row(), pages: 2 },
+				{
+					...row(),
+					id: "0123456789ab",
+					path: "Grade 3/Science/sheet.pdf",
+					subject: "science",
+					pages: 2,
+				},
+			]).ok,
+		).toBe(true);
+		const plan = await ask("studio:bookPlan", project, [
+			{ grade: 3, subject: "math", language: "en" },
+			{ grade: 3, subject: "astrology", language: "en" },
+			{ grade: 3, subject: "science", language: "en" },
+			{ grade: 3, subject: "math", language: "en" },
+		]);
+		expect(plan).toMatchObject({
+			ok: true,
+			fileCount: 2,
+			toRead: 2,
+			periods: ["block-1", "block-1"],
+			courses: 2,
+		});
+	});
+});

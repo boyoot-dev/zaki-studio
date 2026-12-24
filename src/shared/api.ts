@@ -347,13 +347,15 @@ export type OcrSettingsView = {
 export type BookPlanView =
 	| {
 			ok: true;
-			/** The course's files it will use (at most 200 listed), and how many in all. */
+			/** The courses' files it will use (at most 200 listed), and how many in all. */
 			files: { path: string; kind: string; pages: number; noted: boolean }[];
 			fileCount: number;
 			/** Files the Studio still has to read (no note yet). */
 			toRead: number;
 			/** The periods it will build. */
 			periods: string[];
+			/** How many courses have at least one period to build. */
+			courses: number;
 			/** About how long it takes, in minutes. */
 			minutes: number;
 			/** Files left out: the year is split and they have no term. */
@@ -709,28 +711,22 @@ export type StudioApi = {
 	): Promise<NotesWritten>;
 	/** Tells the page how far a notes run has got. */
 	onNotesProgress(callback: (progress: NotesProgress) => void): () => void;
-	/** What "Build from my book" would use for a course (task 246). */
+	/** What "Build from my book" would use for one or more courses (task 246, 356). */
 	bookPlan(
 		root: string,
-		grade: number,
-		subject: string,
-		language: string,
+		courses: { grade: number; subject: string; language: string }[],
 	): Promise<BookPlanView>;
 	/** Scans, then prepares one build job for the author's AI tool. */
 	prepareBook(
 		root: string,
-		grade: number,
-		subject: string,
-		language: string,
+		courses: { grade: number; subject: string; language: string }[],
 	): Promise<BookJobMade>;
 	/** Collects a build job: its notes, then its proposals. */
 	collectBook(root: string, name: string): Promise<BookJobCollected>;
 	/** Scans, writes the missing notes and the proposals with the key. */
 	buildBook(
 		root: string,
-		grade: number,
-		subject: string,
-		language: string,
+		courses: { grade: number; subject: string; language: string }[],
 	): Promise<BookBuiltView>;
 	/** Makes one hand edit to a course (task 247). */
 	editCourse(

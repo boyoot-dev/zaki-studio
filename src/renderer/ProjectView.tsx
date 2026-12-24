@@ -171,8 +171,11 @@ export function ProjectView({
 }) {
 	const say = useSay();
 	const { openSettings } = useAi();
-	// The course "Build from my book" is open for, or null (task 246).
-	const [book, setBook] = useState<BookTarget | null>(null);
+	// The courses "Build from my book" is open for, and its heading, or null (task 246, 356).
+	const [book, setBook] = useState<{
+		courses: BookTarget[];
+		label: string;
+	} | null>(null);
 	const advancedRef = useRef<HTMLDetailsElement>(null);
 	/** Opens one of the Advanced tabs and folds the menu again. */
 	const openAdvanced = (next: "new" | "notes") => {
@@ -329,30 +332,39 @@ export function ProjectView({
 		})();
 	};
 
-	/** Opens "Build from my book" for the first course with no unit yet (the checklist). */
+	/** Opens "Build from my book" for every course with no units, or the first one (task 356). */
 	const buildFirst = async () => {
 		setTab("curriculum");
 		const overview = await window.studio.readModel(root);
 		if (!overview.ok) return;
-		const first =
-			overview.courses.find((entry) => entry.units === 0) ??
-			overview.courses[0];
-		if (first === undefined) return;
-		const subject =
-			studioSubjects.find((entry) => entry.id === first.subject) ?? null;
-		const name =
-			subject === null
-				? first.subject
-				: lang === "ar"
-					? subject.nameAr
-					: subject.nameEn;
-		setBook({
-			grade: first.grade,
-			subject: first.subject,
-			language: first.language,
-			label: `${name} · ${languageName(first.language, lang)}`,
-			hasUnits: first.units > 0,
+		const targets: BookTarget[] = overview.courses.map((entry) => {
+			const subject =
+				studioSubjects.find((item) => item.id === entry.subject) ?? null;
+			const name =
+				subject === null
+					? entry.subject
+					: lang === "ar"
+						? subject.nameAr
+						: subject.nameEn;
+			return {
+				grade: entry.grade,
+				subject: entry.subject,
+				language: entry.language,
+				label: `${name} · ${languageName(entry.language, lang)}`,
+				hasUnits: entry.units > 0,
+			};
 		});
+		const firstTarget = targets[0];
+		if (firstTarget === undefined) return;
+		if (overview.courses.every((entry) => entry.units === 0)) {
+			setBook({
+				courses: targets,
+				label: targets.length > 1 ? say("book.allTitle") : firstTarget.label,
+			});
+			return;
+		}
+		const one = targets.find((entry) => !entry.hasUnits) ?? firstTarget;
+		setBook({ courses: [one], label: one.label });
 	};
 
 	/** Opens the Curriculum tab at one course, from the export's exam warning line. */
@@ -641,7 +653,7 @@ export function ProjectView({
 						reloadKey={reloadKey}
 						openCourse={coursePick}
 						onChanged={reloadProject}
-						onBuild={setBook}
+						onBuild={(courses, label) => setBook({ courses, label })}
 						onOpenReview={() => setTab("changes")}
 					/>
 				</div>
@@ -841,7 +853,8 @@ export function ProjectView({
 			{book !== null && (
 				<BookPanel
 					root={root}
-					course={book}
+					courses={book.courses}
+					label={book.label}
 					periods={project.periods}
 					onClose={() => setBook(null)}
 					onOpenReview={() => setTab("changes")}

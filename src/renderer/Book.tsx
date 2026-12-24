@@ -1,4 +1,5 @@
-// "Build from my book" (task 246): one course's files read and its units proposed in one go.
+// "Build from my book" (task 246): one course's or several courses' files read and their
+// units proposed in one go (task 356).
 // The panel says first what it will use (the files, the periods, about how long, and with a key
 // what it costs), then runs the way chosen in Settings: one message and one Collect for the
 // author's AI tool, or a run with progress for a key. Either way it ends at Review.
@@ -35,14 +36,16 @@ function fileName(path: string): string {
 
 export function BookPanel({
 	root,
-	course,
+	courses,
+	label,
 	periods,
 	onClose,
 	onOpenReview,
 	onNotify,
 }: {
 	root: string;
-	course: BookTarget;
+	courses: BookTarget[];
+	label: string;
 	periods: readonly BundlePeriod[];
 	onClose: () => void;
 	onOpenReview: () => void;
@@ -67,12 +70,14 @@ export function BookPanel({
 		setPlan(
 			await window.studio.bookPlan(
 				root,
-				course.grade,
-				course.subject,
-				course.language,
+				courses.map(({ grade, subject, language }) => ({
+					grade,
+					subject,
+					language,
+				})),
 			),
 		);
-	}, [root, course.grade, course.subject, course.language]);
+	}, [root, courses]);
 
 	// The plan is read again when the way changes: with a key it carries a cost.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the way is the trigger.
@@ -97,14 +102,14 @@ export function BookPanel({
 	const start = async () => {
 		setBusy("start");
 		setResult("");
+		const wanted = courses.map(({ grade, subject, language }) => ({
+			grade,
+			subject,
+			language,
+		}));
 		try {
 			if (way === "tool") {
-				const made = await window.studio.prepareBook(
-					root,
-					course.grade,
-					course.subject,
-					course.language,
-				);
+				const made = await window.studio.prepareBook(root, wanted);
 				if (!made.ok) {
 					onNotify(failureText(lang, made));
 					return;
@@ -115,12 +120,7 @@ export function BookPanel({
 			}
 			const stop = window.studio.onBookProgress(setProgress);
 			try {
-				const built = await window.studio.buildBook(
-					root,
-					course.grade,
-					course.subject,
-					course.language,
-				);
+				const built = await window.studio.buildBook(root, wanted);
 				if (!built.ok) {
 					onNotify(failureText(lang, built));
 					return;
@@ -183,6 +183,7 @@ export function BookPanel({
 
 	const shown = plan?.ok === true ? plan : null;
 	const lastJob = shown?.jobs[0];
+	const single = courses.length === 1 ? courses[0] : null;
 
 	return (
 		<div className="veil">
@@ -190,14 +191,16 @@ export function BookPanel({
 				className="dialog book-dialog"
 				aria-modal="true"
 				role="dialog"
-				aria-label={course.hasUnits ? say("book.update") : say("book.build")}
+				aria-label={label}
 			>
 				<header className="new-head">
 					<div>
-						<h2>{course.hasUnits ? say("book.update") : say("book.build")}</h2>
-						<p className="muted" dir="auto">
-							{gradeLabel(lang, course.grade)} · {course.label}
-						</p>
+						<h2>{label}</h2>
+						{single !== null && (
+							<p className="muted" dir="auto">
+								{gradeLabel(lang, single.grade)}
+							</p>
+						)}
 					</div>
 					<button
 						type="button"
@@ -248,6 +251,11 @@ export function BookPanel({
 								</p>
 							)}
 						</section>
+						{courses.length > 1 && (
+							<p className="muted">
+								{say("book.courses", { n: shown.courses })}
+							</p>
+						)}
 						{shown.noTerm > 0 && (
 							<p className="issues">
 								{say("book.noTerm", { n: shown.noTerm })}
@@ -271,8 +279,13 @@ export function BookPanel({
 					</>
 				)}
 
+				{ready && way === "browser" && courses.length > 1 && (
+					<p className="muted">{say("book.browserOne")}</p>
+				)}
+
 				{ready &&
 					way === "browser" &&
+					single !== null &&
 					shown !== null &&
 					shown.periods.length > 0 && (
 						<>
@@ -294,7 +307,7 @@ export function BookPanel({
 							<Rounds
 								key={roundsPeriod || shown.periods[0]}
 								root={root}
-								course={course}
+								course={single}
 								period={roundsPeriod || (shown.periods[0] ?? "")}
 								guess={roundsGuess(
 									shown.files.reduce((sum, file) => sum + file.pages, 0) /
