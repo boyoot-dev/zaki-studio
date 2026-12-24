@@ -686,29 +686,69 @@ export function mergeCourse(
 	set: CleanSet,
 	choice: AcceptChoice,
 ): ModelCourse {
+	const moved = movedLessons(course, set);
+	const activeMoves = new Map<CleanLesson, ModelLesson>();
+	const landing = new Map<CleanLesson, number>();
+	for (const unit of set.units) {
+		for (const lesson of unit.lessons) {
+			const source = moved.get(lesson);
+			if (source === undefined) continue;
+			if (!lessonAccepted(choice, unit.number, lesson.number)) continue;
+			activeMoves.set(lesson, source);
+			landing.set(lesson, unit.number);
+		}
+	}
+	// A move may only land on a free place, or on one whose lesson moves away itself:
+	// otherwise the lesson sitting there would be dropped with its id and own facts. Dropping
+	// one move can occupy another's place again, so this repeats until nothing changes.
+	const movedAway = new Set<string>();
+	for (let changed = true; changed; ) {
+		changed = false;
+		movedAway.clear();
+		for (const source of activeMoves.values()) movedAway.add(source.id);
+		for (const [lesson] of activeMoves) {
+			const sitting = course.units
+				.find(
+					(unit) =>
+						unit.period === set.period && unit.number === landing.get(lesson),
+				)
+				?.lessons.find((entry) => entry.number === lesson.number);
+			if (sitting !== undefined && !movedAway.has(sitting.id)) {
+				activeMoves.delete(lesson);
+				changed = true;
+			}
+		}
+	}
+	const stripMoved = (unit: ModelUnit): ModelUnit => {
+		if (unit.period !== set.period || movedAway.size === 0) return unit;
+		const lessons = unit.lessons.filter((lesson) => !movedAway.has(lesson.id));
+		if (lessons.length === unit.lessons.length) return unit;
+		return { ...unit, lessons };
+	};
 	const merged = course.units.map((unit) => {
-		const proposed = set.units.find(
-			(entry) => entry.number === unit.number && unit.period === set.period,
-		);
-		if (proposed === undefined) return unit;
-		if (choice.kind === "unit" && choice.unit !== unit.number) return unit;
+		if (unit.period !== set.period) return unit;
+		const base = stripMoved(unit);
+		const proposed = set.units.find((entry) => entry.number === unit.number);
+		if (proposed === undefined) return base;
+		if (choice.kind === "unit" && choice.unit !== unit.number) return base;
 		if (choice.kind === "lesson") {
-			if (choice.unit !== unit.number) return unit;
+			if (choice.unit !== unit.number) return base;
 			return {
-				...unit,
+				...base,
 				lessons: mergeLessons(
-					unit.lessons,
+					base.lessons,
 					proposed.lessons.filter((lesson) => lesson.number === choice.lesson),
+					activeMoves,
 				),
 			};
 		}
 		return {
-			...unit,
+			...base,
 			title: proposed.title,
 			source: proposed.source,
 			keywords: [...proposed.keywords],
 			evidence: [...proposed.evidence],
-			lessons: mergeLessons(unit.lessons, proposed.lessons),
+			lessons: mergeLessons(base.lessons, proposed.lessons, activeMoves),
 		};
 	});
 	const added = set.units
@@ -730,6 +770,7 @@ export function mergeCourse(
 					choice.kind === "lesson"
 						? entry.lessons.filter((lesson) => lesson.number === choice.lesson)
 						: entry.lessons,
+					activeMoves,
 				),
 			}),
 		);
@@ -739,38 +780,109 @@ export function mergeCourse(
 	};
 }
 
-/** Lessons matched by number: the proposal replaces the title, skills and activity. */
+/** True when the choice accepts this proposed lesson, in a unit it has or one it adds. */
+function lessonAccepted(
+	choice: AcceptChoice,
+	unit: number,
+	lesson: number,
+): boolean {
+	if (choice.kind === "all") return true;
+	if (choice.kind === "unit") return choice.unit === unit;
+	return choice.unit === unit && choice.lesson === lesson;
+}
+
+/**
+ * The proposed lessons that move a current lesson (task 359): the old place is gone from the
+ * proposal, exactly one proposed lesson elsewhere in the period has the same trimmed title,
+ * and no other current lesson in that period has it. A move keeps the old lesson's id,
+ * skills and own facts, so progress follows the lesson and no copy is left behind.
+ */
+function movedLessons(
+	course: ModelCourse,
+	set: CleanSet,
+): Map<CleanLesson, ModelLesson> {
+	const current: { unit: ModelUnit; lesson: ModelLesson }[] = [];
+	for (const unit of course.units) {
+		if (unit.period !== set.period) continue;
+		for (const lesson of unit.lessons) current.push({ unit, lesson });
+	}
+	const titleCounts = new Map<string, number>();
+	for (const entry of current) {
+		const title = entry.lesson.title.trim();
+		titleCounts.set(title, (titleCounts.get(title) ?? 0) + 1);
+	}
+	const proposed = set.units.flatMap((unit) =>
+		unit.lessons.map((lesson) => ({ unit: unit.number, lesson })),
+	);
+	const moves = new Map<CleanLesson, ModelLesson>();
+	for (const entry of current) {
+		const title = entry.lesson.title.trim();
+		if ((titleCounts.get(title) ?? 0) !== 1) continue;
+		const unit = set.units.find((item) => item.number === entry.unit.number);
+		if (unit?.lessons.some((lesson) => lesson.number === entry.lesson.number))
+			continue;
+		const found = proposed.filter(
+			(item) =>
+				(item.unit !== entry.unit.number ||
+					item.lesson.number !== entry.lesson.number) &&
+				item.lesson.title.trim() === title,
+		);
+		if (found.length !== 1) continue;
+		const target = found[0];
+		if (target !== undefined) moves.set(target.lesson, entry.lesson);
+	}
+	return moves;
+}
+
+/**
+ * Lessons matched by number: the proposal replaces the title, skills and activity. A proposed
+ * lesson that moves a current lesson is merged onto it with the new place, so it keeps its
+ * id, skills and facts. A lesson the proposal leaves out stays where it is.
+ */
 function mergeLessons(
 	current: readonly ModelLesson[],
 	proposed: readonly CleanLesson[],
+	moves: ReadonlyMap<CleanLesson, ModelLesson> = new Map<
+		CleanLesson,
+		ModelLesson
+	>(),
 ): ModelLesson[] {
-	const merged = current.map((lesson) => {
-		const found = proposed.find((entry) => entry.number === lesson.number);
-		if (found === undefined) return lesson;
-		return {
-			...lesson,
-			title: found.title,
-			skills: keepSkillIds(lesson.skills, found.skills),
-			activity: found.activity,
-			facts: mergeFacts(lesson.facts, found.facts),
-		};
-	});
-	// A proposed lesson the unit doesn't have yet joins it, in number order. Nothing is removed.
-	const added = proposed
-		.filter(
-			(entry) => !current.some((lesson) => lesson.number === entry.number),
-		)
-		.map(
-			(entry): ModelLesson => ({
-				id: newId(),
+	const byNumber = new Map(current.map((lesson) => [lesson.number, lesson]));
+	const untouched = current.filter(
+		(lesson) => !proposed.some((entry) => entry.number === lesson.number),
+	);
+	const updated = proposed.map((entry): ModelLesson => {
+		const source = moves.get(entry);
+		if (source !== undefined) {
+			return {
+				...source,
 				number: entry.number,
 				title: entry.title,
-				skills: keepSkillIds([], entry.skills),
+				skills: keepSkillIds(source.skills, entry.skills),
 				activity: entry.activity,
-				facts: mergeFacts([], entry.facts),
-			}),
-		);
-	return [...merged, ...added].sort((a, b) => a.number - b.number);
+				facts: mergeFacts(source.facts, entry.facts),
+			};
+		}
+		const at = byNumber.get(entry.number);
+		if (at !== undefined) {
+			return {
+				...at,
+				title: entry.title,
+				skills: keepSkillIds(at.skills, entry.skills),
+				activity: entry.activity,
+				facts: mergeFacts(at.facts, entry.facts),
+			};
+		}
+		return {
+			id: newId(),
+			number: entry.number,
+			title: entry.title,
+			skills: keepSkillIds([], entry.skills),
+			activity: entry.activity,
+			facts: mergeFacts([], entry.facts),
+		};
+	});
+	return [...untouched, ...updated].sort((a, b) => a.number - b.number);
 }
 
 /**
