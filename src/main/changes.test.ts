@@ -400,10 +400,10 @@ describe("the units job folder", () => {
 });
 
 describe("collecting a units job", () => {
-	it("keeps a good change set for review, and collecting again writes nothing", () => {
+	it("keeps a good change set for review, and collecting again writes nothing", async () => {
 		const folder = prepare();
 		out(folder, `${FOLDER}.json`, changeSet());
-		const first = collectUnitsJob({
+		const first = await collectUnitsJob({
 			root: project,
 			model: model(),
 			files: [row(ID), row(OTHER, { block: "2" })],
@@ -432,7 +432,7 @@ describe("collecting a units job", () => {
 		// The set remembers the note its course folder carried: the file it was built from.
 		expect(readStored(project, TARGET)?.files).toEqual([ID]);
 
-		const second = collectUnitsJob({
+		const second = await collectUnitsJob({
 			root: project,
 			model: model(),
 			files: [row(ID), row(OTHER, { block: "2" })],
@@ -444,7 +444,30 @@ describe("collecting a units job", () => {
 		expect(second.skipped).toEqual([FOLDER]);
 	});
 
-	it("refuses a wrong name, a folder, 2 MB, bad bytes and bad JSON", () => {
+	it("reports progress once per entry with the total in out/", async () => {
+		const folder = prepare();
+		out(folder, `${FOLDER}.json`, changeSet());
+		out(folder, "note.json", changeSet());
+		out(folder, `${FOLDER}.txt`, changeSet());
+		const calls: [number, number][] = [];
+		const got = await collectUnitsJob({
+			root: project,
+			model: model(),
+			files: [row(ID), row(OTHER, { block: "2" })],
+			name: "2026-11-13-0830",
+			today: TODAY,
+			onProgress: (done, total) => calls.push([done, total]),
+		});
+		if ("ok" in got) throw new Error("collecting failed");
+		expect(got.collected).toEqual([FOLDER]);
+		expect(calls).toEqual([
+			[1, 3],
+			[2, 3],
+			[3, 3],
+		]);
+	});
+
+	it("refuses a wrong name, a folder, 2 MB, bad bytes and bad JSON", async () => {
 		const folder = prepare();
 		/** Collects what is in out/ now. */
 		const collect = () =>
@@ -455,8 +478,8 @@ describe("collecting a units job", () => {
 				name: "2026-11-13-0830",
 				today: TODAY,
 			});
-		const codes = (): string[] => {
-			const got = collect();
+		const codes = async (): Promise<string[]> => {
+			const got = await collect();
 			if ("ok" in got) throw new Error("collecting failed");
 			return got.refused.map((entry) => `${entry.name}:${entry.code}`);
 		};
@@ -469,7 +492,7 @@ describe("collecting a units job", () => {
 			join(folder, "out", "huge.json"),
 			"x".repeat(MAX_CHANGE_BYTES),
 		);
-		const named = codes();
+		const named = await codes();
 		expect(named).toContain("note.json:name");
 		expect(named).toContain("8-math-en-block-3.json:name");
 		expect(named).toContain(`${FOLDER}.txt:name`);
@@ -486,15 +509,15 @@ describe("collecting a units job", () => {
 			join(folder, "out", `${FOLDER}.json`),
 			new Uint8Array([0xff, 0xfe, 0xfd]),
 		);
-		expect(codes()).toContain(`${FOLDER}.json:notUtf8`);
+		expect(await codes()).toContain(`${FOLDER}.json:notUtf8`);
 
 		// A right name, valid UTF-8, but not JSON.
 		writeFileSync(join(folder, "out", `${FOLDER}.json`), "{not json");
-		expect(codes()).toContain(`${FOLDER}.json:invalid`);
+		expect(await codes()).toContain(`${FOLDER}.json:invalid`);
 
 		// A right name, valid JSON, but not a change set for this period.
 		out(folder, `${FOLDER}.json`, { grade: 8 });
-		expect(codes()).toContain(`${FOLDER}.json:invalid`);
+		expect(await codes()).toContain(`${FOLDER}.json:invalid`);
 
 		// A right name, but a link to a file the tool left there.
 		let linked = false;
@@ -512,14 +535,14 @@ describe("collecting a units job", () => {
 			// Windows may not allow a link without Developer Mode; the rule is pinned above.
 		}
 		if (linked) {
-			expect(codes()).toContain(`${FOLDER}.json:link`);
+			expect(await codes()).toContain(`${FOLDER}.json:link`);
 			rmSync(join(folder, "out", `${FOLDER}.json`));
 		}
 		// Nothing refused was kept.
 		expect(readStored(project, TARGET)).toBeNull();
 	});
 
-	it("refuses an out/ folder that is a junction to somewhere else", () => {
+	it("refuses an out/ folder that is a junction to somewhere else", async () => {
 		const folder = prepare();
 		const elsewhere = join(base, "elsewhere");
 		mkdirSync(elsewhere, { recursive: true });
@@ -529,7 +552,7 @@ describe("collecting a units job", () => {
 		);
 		rmSync(join(folder, "out"), { recursive: true, force: true });
 		symlinkSync(elsewhere, join(folder, "out"), "junction");
-		const got = collectUnitsJob({
+		const got = await collectUnitsJob({
 			root: project,
 			model: model(),
 			files: [row(ID)],
@@ -609,10 +632,10 @@ describe("the files a proposal was built from (task 268)", () => {
 
 describe("review and acceptance", () => {
 	/** Collects one good set, and gives the project's model as it is now. */
-	function collected(): CurriculumModel {
+	async function collected(): Promise<CurriculumModel> {
 		const folder = prepare();
 		out(folder, `${FOLDER}.json`, changeSet());
-		collectUnitsJob({
+		await collectUnitsJob({
 			root: project,
 			model: model(),
 			files: [row(ID)],
@@ -627,8 +650,8 @@ describe("review and acceptance", () => {
 		return read.model;
 	}
 
-	it("merges an accepted unit into the model and keeps the author's own fact", () => {
-		const current = collected();
+	it("merges an accepted unit into the model and keeps the author's own fact", async () => {
+		const current = await collected();
 		const accepted = acceptChange({
 			root: project,
 			model: current,
@@ -654,8 +677,8 @@ describe("review and acceptance", () => {
 		expect(readStored(project, TARGET)?.accepted).toEqual(["5"]);
 	});
 
-	it("accepts all, and leaves no set behind", () => {
-		const current = collected();
+	it("accepts all, and leaves no set behind", async () => {
+		const current = await collected();
 		const accepted = acceptChange({
 			root: project,
 			model: current,
@@ -667,8 +690,8 @@ describe("review and acceptance", () => {
 		expect(readStored(project, TARGET)).toBeNull();
 	});
 
-	it("accepts one lesson, and leaves the unit's own title for its own choice", () => {
-		const current = collected();
+	it("accepts one lesson, and leaves the unit's own title for its own choice", async () => {
+		const current = await collected();
 		const accepted = acceptChange({
 			root: project,
 			model: current,
@@ -688,8 +711,8 @@ describe("review and acceptance", () => {
 		expect(readStored(project, TARGET)?.accepted).toEqual(["5.1"]);
 	});
 
-	it("exports the accepted changes as a bundle the app's own parser accepts", () => {
-		const current = collected();
+	it("exports the accepted changes as a bundle the app's own parser accepts", async () => {
+		const current = await collected();
 		acceptChange({
 			root: project,
 			model: current,
@@ -721,8 +744,8 @@ describe("review and acceptance", () => {
 		expect(unit?.lessons[0]?.facts).toContain("The author's own fact stays.");
 	});
 
-	it("keeps a rejected set until it is deleted", () => {
-		collected();
+	it("keeps a rejected set until it is deleted", async () => {
+		await collected();
 		expect(rejectChange(project, TARGET)).toEqual({ ok: true });
 		const sets = readChangeSets(project, model(), [row(ID)]);
 		if (!sets.ok) throw new Error("the sets were not read");

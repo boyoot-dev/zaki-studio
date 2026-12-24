@@ -36,7 +36,6 @@ import {
 	MODEL_FILE,
 	modelFileText,
 	PENDING_FILE,
-	pageText,
 	parseModelText,
 	REPORT_FILE,
 	TEXT_DIR,
@@ -424,31 +423,69 @@ export function readFiles(
 	return holder.files.value;
 }
 
+/** Page readers that read each file's text once and keep it for as long as the reader lives. */
+export function pageReader(root: string): {
+	page: (id: string, page: number) => string;
+	pages: (id: string) => number;
+} {
+	type Entry = { pages: Map<number, string>; last: number };
+	const kept = new Map<string, Entry>();
+	const empty = (): Entry => ({ pages: new Map(), last: 0 });
+	const load = (id: string): Entry => {
+		if (!/^[0-9a-f]{12}$/.test(id)) return empty();
+		const known = kept.get(id);
+		if (known !== undefined) return known;
+		const entry = empty();
+		let markdown: string | null = null;
+		try {
+			markdown = readFileSync(join(root, TEXT_DIR, `${id}.md`), "utf8");
+		} catch {
+			markdown = null;
+		}
+		if (markdown !== null) {
+			for (const match of markdown.matchAll(/^## Page (\d{1,4})\s*$/gm)) {
+				const page = Number(match[1]);
+				if (Number.isInteger(page) && page > entry.last) entry.last = page;
+			}
+			const heading = /^#{1,3}\s*Page\s+(\d{1,4})\s*$/i;
+			let current: number | null = null;
+			let lines: string[] = [];
+			const keep = () => {
+				if (current !== null && current >= 1 && !entry.pages.has(current))
+					entry.pages.set(current, lines.join("\n").trim());
+			};
+			for (const line of markdown.split(/\r?\n/)) {
+				const match = heading.exec(line);
+				if (match !== null) {
+					keep();
+					current = Number(match[1]);
+					lines = [];
+					continue;
+				}
+				if (current !== null) lines.push(line);
+			}
+			keep();
+		}
+		kept.set(id, entry);
+		return entry;
+	};
+	return {
+		page: (id: string, page: number) => {
+			if (!Number.isInteger(page) || page < 1) return "";
+			return load(id).pages.get(page) ?? "";
+		},
+		pages: (id: string) => load(id).last,
+	};
+}
+
 /** The page count of one file's text, or 0 when the project has none. */
 export function readPageCount(root: string, id: string): number {
-	if (!/^[0-9a-f]{12}$/.test(id)) return 0;
-	try {
-		const text = readFileSync(join(root, TEXT_DIR, `${id}.md`), "utf8");
-		let last = 0;
-		for (const match of text.matchAll(/^## Page (\d{1,4})\s*$/gm)) {
-			const page = Number(match[1]);
-			if (Number.isInteger(page) && page > last) last = page;
-		}
-		return last;
-	} catch {
-		return 0;
-	}
+	return pageReader(root).pages(id);
 }
 
 /** The text of one file's page, kept from the work folder; "" when that page has none. */
 export function readPageText(root: string, id: string, page: number): string {
-	if (!/^[0-9a-f]{12}$/.test(id)) return "";
-	const file = join(root, TEXT_DIR, `${id}.md`);
-	try {
-		return pageText(readFileSync(file, "utf8"), page);
-	} catch {
-		return "";
-	}
+	return pageReader(root).page(id, page);
 }
 
 /** Copies each file's text from the work folder into .studio/text, once per id. */

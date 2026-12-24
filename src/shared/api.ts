@@ -463,6 +463,13 @@ export type BookProgress =
 	| { stage: "notes"; done: number; total: number }
 	| { stage: "units"; done: number; total: number };
 
+/** How far collecting a job is; `stage` names the part of a book job. */
+export type CollectProgress = {
+	done: number;
+	total: number;
+	stage: "notes" | "units";
+};
+
 /** What "Changes to review" shows: the periods, the sets, and the units and exams jobs. */
 export type ChangesState =
 	| {
@@ -799,6 +806,8 @@ export type StudioApi = {
 	): Promise<Done>;
 	/** Tells the page how far a build with a key has got. */
 	onBookProgress(callback: (progress: BookProgress) => void): () => void;
+	/** Tells the page how far a collect has got. */
+	onCollectProgress(callback: (progress: CollectProgress) => void): () => void;
 	/** How the author uses AI on this computer, and the settings the Settings screen shows. */
 	aiState(): Promise<AiState>;
 	/** Keeps how the author uses AI (task 244). */

@@ -158,6 +158,7 @@ export type CollectInput = {
 	root: string;
 	name: string;
 	today: Date;
+	onProgress?: (done: number, total: number) => void;
 };
 
 /** The job's own record, or null when the folder has none. */
@@ -265,7 +266,9 @@ function idsFromFiles(folder: string): string[] {
  * Reads a job's out/ folder and keeps every note that passes the checks. A note already kept
  * is skipped, so collecting twice is safe.
  */
-export function collectJob(input: CollectInput): CollectOutcome | Failure {
+export async function collectJob(
+	input: CollectInput,
+): Promise<CollectOutcome | Failure> {
 	const name = validJobName(input.name);
 	if (name === null) return failure("invalidName");
 	const folder = safePath(input.root, `${JOBS_DIR}/${name}`);
@@ -275,18 +278,19 @@ export function collectJob(input: CollectInput): CollectOutcome | Failure {
 	// link or a junction that leads elsewhere; only real folders the Studio made are read.
 	if (!realFolder(folder) || !realFolder(join(folder, "out")))
 		return failure("unreadable");
-	return collectNotesFrom(input.root, folder, input.today);
+	return collectNotesFrom(input.root, folder, input.today, input.onProgress);
 }
 
 /**
  * Keeps every note in a notes folder's out/ that passes the checks. The folder (and its out/)
  * must already be known to be real folders of the project's jobs.
  */
-export function collectNotesFrom(
+export async function collectNotesFrom(
 	root: string,
 	folder: string,
 	today: Date,
-): CollectOutcome | Failure {
+	onProgress?: (done: number, total: number) => void,
+): Promise<CollectOutcome | Failure> {
 	const input = { root, today };
 	const record = jobRecord(folder);
 	const known = new Set(record?.ids ?? idsFromFiles(folder));
@@ -305,55 +309,63 @@ export function collectNotesFrom(
 	} catch {
 		return failure("unreadable");
 	}
+	const total = entries.length;
+	let done = 0;
 	for (const entry of entries) {
-		const path = join(folder, "out", entry);
-		let info: ReturnType<typeof lstatSync>;
 		try {
-			info = lstatSync(path, { bigint: true });
-		} catch {
-			outcome.refused.push({ name: entry, code: "notFile" });
-			continue;
-		}
-		let bytes: Uint8Array | null = null;
-		if (
-			info.isFile() &&
-			!info.isSymbolicLink() &&
-			Number(info.size) <= MAX_NOTE_BYTES
-		) {
+			const path = join(folder, "out", entry);
+			let info: ReturnType<typeof lstatSync>;
 			try {
-				bytes = new Uint8Array(readFileSync(path));
+				info = lstatSync(path, { bigint: true });
 			} catch {
-				bytes = null;
+				outcome.refused.push({ name: entry, code: "notFile" });
+				continue;
 			}
+			let bytes: Uint8Array | null = null;
+			if (
+				info.isFile() &&
+				!info.isSymbolicLink() &&
+				Number(info.size) <= MAX_NOTE_BYTES
+			) {
+				try {
+					bytes = new Uint8Array(readFileSync(path));
+				} catch {
+					bytes = null;
+				}
+			}
+			const judged = judgeNote(
+				entry,
+				{
+					isFile: info.isFile(),
+					isLink: info.isSymbolicLink(),
+					size: Number(info.size),
+				},
+				bytes,
+				usable,
+				clean,
+			);
+			if (!judged.ok) {
+				outcome.refused.push({ name: entry, code: judged.code });
+				continue;
+			}
+			const id = judged.note.id;
+			if (!known.has(id)) {
+				outcome.refused.push({ name: entry, code: "unknown" });
+				continue;
+			}
+			// A note already kept is never written again.
+			if (kept.has(id)) {
+				skipped.add(id);
+				continue;
+			}
+			const list = parts.get(id) ?? [];
+			list.push({ part: judged.note.part, body: judged.note.body });
+			parts.set(id, list);
+		} finally {
+			done += 1;
+			onProgress?.(done, total);
+			await new Promise((r) => setImmediate(r));
 		}
-		const judged = judgeNote(
-			entry,
-			{
-				isFile: info.isFile(),
-				isLink: info.isSymbolicLink(),
-				size: Number(info.size),
-			},
-			bytes,
-			usable,
-			clean,
-		);
-		if (!judged.ok) {
-			outcome.refused.push({ name: entry, code: judged.code });
-			continue;
-		}
-		const id = judged.note.id;
-		if (!known.has(id)) {
-			outcome.refused.push({ name: entry, code: "unknown" });
-			continue;
-		}
-		// A note already kept is never written again.
-		if (kept.has(id)) {
-			skipped.add(id);
-			continue;
-		}
-		const list = parts.get(id) ?? [];
-		list.push({ part: judged.note.part, body: judged.note.body });
-		parts.set(id, list);
 	}
 
 	for (const [id, list] of parts) {

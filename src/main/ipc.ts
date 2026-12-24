@@ -244,6 +244,20 @@ const stopped = new Map<number, boolean>();
 /** The notes run each window has going, so one run at a time takes the author's money. */
 const noting = new Set<number>();
 
+/** The collects running in each window, so one collect at a time runs there (task 357). */
+const collecting = new Set<number>();
+
+/** Tells the page how far one collect has got, unless its window is gone (task 357). */
+function sendCollectProgress(
+	sender: Electron.WebContents,
+	stage: "notes" | "units",
+	done: number,
+	total: number,
+): void {
+	if (!sender.isDestroyed())
+		sender.send("studio:collectProgress", { done, total, stage });
+}
+
 /** Electron's safeStorage, as the key module needs it: the page never sees any of this. */
 const secrets: Secrets = {
 	available: () => safeStorage.isEncryptionAvailable(),
@@ -1614,31 +1628,42 @@ export function registerIpc(): void {
 
 	ipcMain.handle(
 		"studio:collectBook",
-		(event, root: unknown, name: unknown): BookJobCollected => {
+		async (event, root: unknown, name: unknown): Promise<BookJobCollected> => {
 			const where = text(root, 400);
 			if (!allowed(event, where)) return notOpen();
-			const model = readModel(where);
-			if (!model.ok) return model;
-			const files = readFiles(where);
-			if (!files.ok) return files;
-			const got = collectBookJob({
-				root: where,
-				model: model.model,
-				files: files.files,
-				name: text(name, 20),
-				today: new Date(),
-			});
-			if (!got.ok) return got;
-			return {
-				ok: true,
-				read: got.notes.collected.length,
-				sets: got.units.collected.length,
-				skipped: got.units.skipped.length,
-				refused: [...got.notes.refused, ...got.units.refused].map((entry) => ({
-					name: entry.name,
-					code: String(entry.code),
-				})),
-			};
+			const sender = event.sender;
+			if (collecting.has(sender.id)) return failure();
+			collecting.add(sender.id);
+			try {
+				const model = readModel(where);
+				if (!model.ok) return model;
+				const files = readFiles(where);
+				if (!files.ok) return files;
+				const got = await collectBookJob({
+					root: where,
+					model: model.model,
+					files: files.files,
+					name: text(name, 20),
+					today: new Date(),
+					onProgress: (done, total, stage) =>
+						sendCollectProgress(sender, stage, done, total),
+				});
+				if (!got.ok) return got;
+				return {
+					ok: true,
+					read: got.notes.collected.length,
+					sets: got.units.collected.length,
+					skipped: got.units.skipped.length,
+					refused: [...got.notes.refused, ...got.units.refused].map(
+						(entry) => ({
+							name: entry.name,
+							code: String(entry.code),
+						}),
+					),
+				};
+			} finally {
+				collecting.delete(sender.id);
+			}
 		},
 	);
 
@@ -2103,21 +2128,30 @@ export function registerIpc(): void {
 
 	ipcMain.handle(
 		"studio:collectJob",
-		(event, root: unknown, name: unknown): JobCollected => {
+		async (event, root: unknown, name: unknown): Promise<JobCollected> => {
 			const where = text(root, 400);
 			if (!allowed(event, where)) return notOpen();
-			const outcome = collectJob({
-				root: where,
-				name: text(name, 20),
-				today: new Date(),
-			});
-			if ("ok" in outcome) return outcome;
-			return {
-				ok: true,
-				collected: outcome.collected.length,
-				skipped: outcome.skipped.length,
-				refused: outcome.refused,
-			};
+			const sender = event.sender;
+			if (collecting.has(sender.id)) return failure();
+			collecting.add(sender.id);
+			try {
+				const outcome = await collectJob({
+					root: where,
+					name: text(name, 20),
+					today: new Date(),
+					onProgress: (done, total) =>
+						sendCollectProgress(sender, "notes", done, total),
+				});
+				if ("ok" in outcome) return outcome;
+				return {
+					ok: true,
+					collected: outcome.collected.length,
+					skipped: outcome.skipped.length,
+					refused: outcome.refused,
+				};
+			} finally {
+				collecting.delete(sender.id);
+			}
 		},
 	);
 
@@ -2458,27 +2492,36 @@ export function registerIpc(): void {
 
 	ipcMain.handle(
 		"studio:collectUnitsJob",
-		(event, root: unknown, name: unknown): ChangesCollected => {
+		async (event, root: unknown, name: unknown): Promise<ChangesCollected> => {
 			const where = text(root, 400);
 			if (!allowed(event, where)) return notOpen();
-			const model = readModel(where);
-			if (!model.ok) return model;
-			const files = readFiles(where);
-			if (!files.ok) return files;
-			const outcome = collectUnitsJob({
-				root: where,
-				model: model.model,
-				files: files.files,
-				name: text(name, 20),
-				today: new Date(),
-			});
-			if ("ok" in outcome) return outcome;
-			return {
-				ok: true,
-				collected: outcome.collected.length,
-				skipped: outcome.skipped.length,
-				refused: outcome.refused,
-			};
+			const sender = event.sender;
+			if (collecting.has(sender.id)) return failure();
+			collecting.add(sender.id);
+			try {
+				const model = readModel(where);
+				if (!model.ok) return model;
+				const files = readFiles(where);
+				if (!files.ok) return files;
+				const outcome = await collectUnitsJob({
+					root: where,
+					model: model.model,
+					files: files.files,
+					name: text(name, 20),
+					today: new Date(),
+					onProgress: (done, total) =>
+						sendCollectProgress(sender, "units", done, total),
+				});
+				if ("ok" in outcome) return outcome;
+				return {
+					ok: true,
+					collected: outcome.collected.length,
+					skipped: outcome.skipped.length,
+					refused: outcome.refused,
+				};
+			} finally {
+				collecting.delete(sender.id);
+			}
 		},
 	);
 

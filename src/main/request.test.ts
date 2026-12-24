@@ -198,7 +198,7 @@ function context() {
 }
 
 describe("a request with my AI tool", () => {
-	it("writes a job for the one unit with the request in it, and collects the answer", () => {
+	it("writes a job for the one unit with the request in it, and collects the answer", async () => {
 		const made = prepareRequestJob({
 			root,
 			context: context(),
@@ -227,7 +227,7 @@ describe("a request with my AI tool", () => {
 			join(made.path, "out", "7-science-en-year.json"),
 			JSON.stringify(answer()),
 		);
-		const got = collectUnitsJob({
+		const got = await collectUnitsJob({
 			root,
 			model: model(),
 			files: [row(ID), row(OTHER)],
@@ -239,7 +239,7 @@ describe("a request with my AI tool", () => {
 		expect(readStored(root, TARGET)?.request).toBe(REQUEST.text);
 	});
 
-	it("refuses an answer that reaches outside the unit", () => {
+	it("refuses an answer that reaches outside the unit", async () => {
 		const made = prepareRequestJob({
 			root,
 			context: context(),
@@ -253,7 +253,7 @@ describe("a request with my AI tool", () => {
 			join(made.path, "out", "7-science-en-year.json"),
 			JSON.stringify(answer(true)),
 		);
-		const got = collectUnitsJob({
+		const got = await collectUnitsJob({
 			root,
 			model: model(),
 			files: [row(ID), row(OTHER)],

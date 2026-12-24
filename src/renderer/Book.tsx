@@ -7,7 +7,11 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { costWords } from "../shared/ai";
-import type { BookPlanView, BookProgress } from "../shared/api";
+import type {
+	BookPlanView,
+	BookProgress,
+	CollectProgress,
+} from "../shared/api";
 import type { BundlePeriod } from "../shared/format/bundle";
 import { gradeLabel, type TextKey } from "../shared/i18n";
 import { KINDS } from "../shared/register";
@@ -61,6 +65,8 @@ export function BookPanel({
 	);
 	const [busy, setBusy] = useState<"start" | "collect" | null>(null);
 	const [progress, setProgress] = useState<BookProgress | null>(null);
+	const [collectProgress, setCollectProgress] =
+		useState<CollectProgress | null>(null);
 	const [result, setResult] = useState("");
 	const [done, setDone] = useState(false);
 	// The period the browser rounds are for, when the course has more than one (task 245).
@@ -143,6 +149,10 @@ export function BookPanel({
 
 	const collect = async (name: string) => {
 		setBusy("collect");
+		setCollectProgress(null);
+		const stop = window.studio.onCollectProgress((progress) =>
+			setCollectProgress(progress),
+		);
 		try {
 			const got = await window.studio.collectBook(root, name);
 			if (!got.ok) {
@@ -156,6 +166,8 @@ export function BookPanel({
 			setResult(say("book.collected", { read: got.read, sets: got.sets }));
 			setDone(got.sets > 0 || got.skipped > 0);
 		} finally {
+			stop();
+			setCollectProgress(null);
 			setBusy(null);
 		}
 	};
@@ -180,6 +192,19 @@ export function BookPanel({
 							done: progress.done,
 							total: progress.total,
 						});
+
+	const collectLabel =
+		collectProgress === null
+			? say("changes.collecting")
+			: collectProgress.stage === "notes"
+				? say("collect.progressNotes", {
+						done: collectProgress.done,
+						total: collectProgress.total,
+					})
+				: say("collect.progressUnits", {
+						done: collectProgress.done,
+						total: collectProgress.total,
+					});
 
 	const shown = plan?.ok === true ? plan : null;
 	const lastJob = shown?.jobs[0];
@@ -365,9 +390,7 @@ export function BookPanel({
 								disabled={busy !== null}
 								onClick={() => void collect(prompt.name)}
 							>
-								{busy === "collect"
-									? say("changes.collecting")
-									: say("book.collect")}
+								{busy === "collect" ? collectLabel : say("book.collect")}
 							</button>
 						</div>
 					</div>
@@ -382,9 +405,7 @@ export function BookPanel({
 							disabled={busy !== null}
 							onClick={() => void collect(lastJob.name)}
 						>
-							{busy === "collect"
-								? say("changes.collecting")
-								: say("book.collect")}
+							{busy === "collect" ? collectLabel : say("book.collect")}
 						</button>
 					</p>
 				)}

@@ -7,6 +7,7 @@
 import { useEffect, useState } from "react";
 
 import { costWords } from "../shared/ai";
+import type { CollectProgress } from "../shared/api";
 import type { TextKey } from "../shared/i18n";
 import { REQUEST_MAX, type UnitRequest } from "../shared/request";
 import { failureText } from "./App";
@@ -37,6 +38,8 @@ export function AskPanel({
 	const way = ready ? (ai?.choice?.way ?? null) : null;
 	const [text, setText] = useState("");
 	const [busy, setBusy] = useState(false);
+	const [collectProgress, setCollectProgress] =
+		useState<CollectProgress | null>(null);
 	const [cost, setCost] = useState<number | null>(null);
 	const [job, setJob] = useState<{ name: string; prompt: string } | null>(null);
 	const [upload, setUpload] = useState<{ message: string } | null>(null);
@@ -87,6 +90,10 @@ export function AskPanel({
 	const collect = async () => {
 		if (job === null) return;
 		setBusy(true);
+		setCollectProgress(null);
+		const stop = window.studio.onCollectProgress((progress) =>
+			setCollectProgress(progress),
+		);
 		try {
 			const got = await window.studio.collectUnitsJob(root, job.name);
 			if (!got.ok) {
@@ -101,6 +108,8 @@ export function AskPanel({
 			}
 			setDone(true);
 		} finally {
+			stop();
+			setCollectProgress(null);
 			setBusy(false);
 		}
 	};
@@ -209,7 +218,14 @@ export function AskPanel({
 								disabled={busy}
 								onClick={() => void collect()}
 							>
-								{busy ? say("changes.collecting") : say("book.collect")}
+								{busy
+									? collectProgress === null
+										? say("changes.collecting")
+										: say("collect.progress", {
+												done: collectProgress.done,
+												total: collectProgress.total,
+											})
+									: say("book.collect")}
 							</button>
 						</div>
 					</div>
