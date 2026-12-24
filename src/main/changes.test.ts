@@ -413,7 +413,7 @@ describe("collecting a units job", () => {
 		if ("ok" in first) throw new Error("collecting failed");
 		expect(first.collected).toEqual([FOLDER]);
 		expect(first.refused).toEqual([]);
-		const sets = readChangeSets(project, model(), [
+		const sets = await readChangeSets(project, model(), [
 			row(ID),
 			row(OTHER, { block: "2" }),
 		]);
@@ -600,28 +600,28 @@ describe("the files a proposal was built from (task 268)", () => {
 	}
 
 	/** The coverage the review shows of the one set. */
-	function shown() {
-		const sets = readChangeSets(project, model(), [row(ID), row(OTHER)]);
+	async function shown() {
+		const sets = await readChangeSets(project, model(), [row(ID), row(OTHER)]);
 		if (!sets.ok) throw new Error("the sets were not read");
 		const got = sets.sets[0]?.coverage;
 		if (got === undefined) throw new Error("the set has no coverage");
 		return got;
 	}
 
-	it("counts only the notes the set was built from", () => {
+	it("counts only the notes the set was built from", async () => {
 		pages();
 		save([ID]);
-		const got = shown();
+		const got = await shown();
 		// The set cites page 6 of ID only; page 7 of ID is its own unused page.
 		expect(got.total).toBe(2);
 		expect(got.used).toBe(1);
 		expect(got.unused.map((file) => file.id)).toEqual([ID]);
 	});
 
-	it("counts the whole course and period for a set stored before this task", () => {
+	it("counts the whole course and period for a set stored before this task", async () => {
 		pages();
 		save();
-		const got = shown();
+		const got = await shown();
 		expect(got.total).toBe(3);
 		expect(got.used).toBe(1);
 		expect(got.unused.map((file) => file.id).sort()).toEqual(
@@ -747,16 +747,16 @@ describe("review and acceptance", () => {
 	it("keeps a rejected set until it is deleted", async () => {
 		await collected();
 		expect(rejectChange(project, TARGET)).toEqual({ ok: true });
-		const sets = readChangeSets(project, model(), [row(ID)]);
+		const sets = await readChangeSets(project, model(), [row(ID)]);
 		if (!sets.ok) throw new Error("the sets were not read");
 		expect(sets.sets[0]?.state).toBe("rejected");
 		expect(deleteChange(project, TARGET)).toEqual({ ok: true });
-		const after = readChangeSets(project, model(), [row(ID)]);
+		const after = await readChangeSets(project, model(), [row(ID)]);
 		if (!after.ok) throw new Error("the sets were not read");
 		expect(after.sets).toEqual([]);
 	});
 
-	it("lists a damaged set with its reason, so it can still be deleted", () => {
+	it("lists a damaged set with its reason, so it can still be deleted", async () => {
 		put(
 			`.studio/changes/${FOLDER}.json`,
 			JSON.stringify({
@@ -773,10 +773,95 @@ describe("review and acceptance", () => {
 				},
 			}),
 		);
-		const sets = readChangeSets(project, model(), [row(ID)]);
+		const sets = await readChangeSets(project, model(), [row(ID)]);
 		if (!sets.ok) throw new Error("the sets were not read");
 		expect(sets.sets[0]?.units).toEqual([]);
 		expect(sets.sets[0]?.refused[0]?.message).toContain("no units");
+	});
+
+	it("reads two stored sets, in the same order, with the same result", async () => {
+		const secondTarget = {
+			grade: 7,
+			subject: "science",
+			language: "en",
+			period: "block-2",
+		};
+		const secondSet = {
+			...changeSet(),
+			period: "block-2",
+			units: [
+				{
+					number: 4,
+					title: "Cells",
+					source: "sheet",
+					keywords: ["cells"],
+					evidence: [],
+					lessons: [
+						{
+							number: 1,
+							title: "The cell",
+							activity: null,
+							skills: [{ id: "s9", code: null, text: "name the cell" }],
+							facts: [
+								{
+									text: "Cells have a membrane.",
+									sources: [`${ID}#p6`],
+								},
+							],
+						},
+					],
+				},
+			],
+			open: [],
+		};
+		const files = [row(ID), row(OTHER, { block: "2" })];
+		expect(
+			saveChangeSet(
+				project,
+				model(),
+				files,
+				TARGET,
+				changeSet(),
+				"job",
+				"a made-up model",
+				TODAY,
+			),
+		).toEqual({ ok: true });
+		expect(
+			saveChangeSet(
+				project,
+				model(),
+				files,
+				secondTarget,
+				secondSet,
+				"job",
+				"a made-up model",
+				TODAY,
+			),
+		).toEqual({ ok: true });
+		const sets = await readChangeSets(project, model(), files);
+		if (!sets.ok) throw new Error("the sets were not read");
+		expect(
+			sets.sets.map((set) => ({
+				key: set.key,
+				state: set.state,
+				period: set.period,
+				title: set.units[0]?.proposed.title,
+			})),
+		).toEqual([
+			{
+				key: "7-science-en-block-2",
+				state: "pending",
+				period: "block-2",
+				title: "Cells",
+			},
+			{
+				key: FOLDER,
+				state: "pending",
+				period: "block-3",
+				title: "Breathing",
+			},
+		]);
 	});
 });
 
@@ -916,7 +1001,7 @@ describe("a new course built from the notes (task 178)", () => {
 		};
 	}
 
-	it("keeps the set for review, then adds the course and its units on accept", () => {
+	it("keeps the set for review, then adds the course and its units on accept", async () => {
 		const files = [arabRow()];
 		writeTextFile(
 			project,
@@ -938,7 +1023,7 @@ describe("a new course built from the notes (task 178)", () => {
 			TODAY,
 		);
 		expect(saved).toEqual({ ok: true });
-		const sets = readChangeSets(project, before.model, files);
+		const sets = await readChangeSets(project, before.model, files);
 		if (!sets.ok) throw new Error("the sets were not read");
 		expect(sets.sets.find((set) => set.key === FOLDER_EIGHT)).toMatchObject({
 			state: "pending",

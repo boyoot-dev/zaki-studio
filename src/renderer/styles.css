@@ -2077,3 +2077,40 @@ details.older > summary {
 	gap: 6px;
 	margin: 2px 0 6px;
 }
+
+/* The Review tab while it reads again (task 358): a small spinner line and the dimmed list. */
+.refreshing-line {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 6px 0 10px;
+	color: var(--ink-soft);
+}
+
+.spinner {
+	display: inline-block;
+	flex: none;
+	width: 1em;
+	height: 1em;
+	border: 2px solid var(--line);
+	border-top-color: var(--accent);
+	border-radius: 50%;
+	animation: spinner-turn 0.8s linear infinite;
+}
+
+.changes-refreshing {
+	opacity: 0.6;
+	pointer-events: none;
+}
+
+@keyframes spinner-turn {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.spinner {
+		animation: none;
+	}
+}

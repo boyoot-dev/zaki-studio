@@ -560,6 +560,8 @@ const en = {
 	"collect.progressNotes": "Notes: Collecting… {done} of {total}",
 	"collect.progressUnits": "Units: Collecting… {done} of {total}",
 	"changes.saving": "Saving…",
+	"changes.refreshing": "Updating the list…",
+	"changes.rejecting": "Rejecting…",
 	"changes.collected": "Collected: {n:changeSet}.",
 	"changes.collectedSkipped":
 		"Collected: {n:changeSet}. Skipped, already waiting: {skipped:changeSet}.",
@@ -1262,6 +1264,8 @@ const ar: Record<TextKey, string> = {
 	"collect.progressNotes": "الملاحظات: جارٍ الجمع… {done} من {total}",
 	"collect.progressUnits": "الوحدات: جارٍ الجمع… {done} من {total}",
 	"changes.saving": "جارٍ الحفظ…",
+	"changes.refreshing": "جارٍ تحديث القائمة…",
+	"changes.rejecting": "جارٍ الرفض…",
 	"changes.collected": "المجمّع: {n:changeSet}.",
 	"changes.collectedSkipped":
 		"المجمّع: {n:changeSet}. والمتخطّى لأنه ينتظر من قبل: {skipped:changeSet}.",

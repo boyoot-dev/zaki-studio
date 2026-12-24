@@ -524,7 +524,7 @@ describe("the exams job folder", () => {
 		expect(second.skipped).toEqual(["9-arabic-en"]);
 	});
 
-	it("shows the exam set in the review, and accepts one paper", () => {
+	it("shows the exam set in the review, and accepts one paper", async () => {
 		const got = prepare();
 		writeFileSync(join(got.path, "out", "9-arabic-en.json"), goodBody());
 		collectExamsJob({
@@ -534,7 +534,7 @@ describe("the exams job folder", () => {
 			name: got.name,
 			today: TODAY,
 		});
-		const sets = readChangeSets(
+		const sets = await readChangeSets(
 			project,
 			model(),
 			YEARS.map((year) => row(IDS[year] ?? "", year)),
@@ -665,7 +665,7 @@ describe("a new course's exams (task 178)", () => {
 		return body;
 	}
 
-	it("keeps the set for review and gives the model a new course on accept", () => {
+	it("keeps the set for review and gives the model a new course on accept", async () => {
 		const files = [frenchRow()];
 		const saved = saveExamChangeSet(
 			project,
@@ -680,7 +680,7 @@ describe("a new course's exams (task 178)", () => {
 		expect(saved).toEqual({ ok: true });
 		expect(targetCourse(model(), EIGHT)).toBeNull();
 
-		const sets = readChangeSets(project, model(), files);
+		const sets = await readChangeSets(project, model(), files);
 		if (!sets.ok) throw new Error("the sets were not read");
 		expect(sets.sets.find((set) => set.key === "8-french-en")).toMatchObject({
 			kind: "exams",
