@@ -1078,6 +1078,58 @@ describe("a lesson moved by a proposal", () => {
 			"s3",
 		]);
 	});
+
+	it("never drops a lesson that sits where a moved lesson would land", () => {
+		const lesson = (n: number, title: string): ModelLesson => ({
+			id: `l${n}`,
+			number: n,
+			title,
+			skills: [{ id: `s${n}`, code: null, text: `skill ${n}` }],
+			facts:
+				n === 4
+					? [{ text: "Mine.", sources: [], status: "draft", own: true }]
+					: [],
+			activity: null,
+		});
+		const base: ModelCourse = {
+			grade: 7,
+			subject: "science",
+			language: "en",
+			support: [],
+			examStyle: null,
+			exams: [],
+			units: [
+				modelUnit(1, [
+					lesson(1, "A"),
+					lesson(2, "B"),
+					lesson(3, "C"),
+					lesson(4, "D"),
+					lesson(5, "E"),
+				]),
+			],
+		};
+		// The proposal leaves D out and puts E at 4, where D still sits.
+		const set = parseFor(base, [
+			proposedUnit(1, [
+				cleanLesson(1, "A", 1),
+				cleanLesson(2, "B", 2),
+				cleanLesson(3, "C", 3),
+				cleanLesson(4, "E", 4),
+			]),
+		]);
+		const merged = mergeCourse(base, set, { kind: "all" });
+		const lessons = merged.units[0]?.lessons ?? [];
+		expect(lessons.map((entry) => entry.id)).toEqual([
+			"l1",
+			"l2",
+			"l3",
+			"l4",
+			"l5",
+		]);
+		expect(
+			lessons.find((entry) => entry.id === "l4")?.facts.some((f) => f.own),
+		).toBe(true);
+	});
 });
 
 describe("the rules the model gets", () => {

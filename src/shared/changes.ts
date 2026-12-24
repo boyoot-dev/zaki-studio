@@ -688,16 +688,37 @@ export function mergeCourse(
 ): ModelCourse {
 	const moved = movedLessons(course, set);
 	const activeMoves = new Map<CleanLesson, ModelLesson>();
+	const landing = new Map<CleanLesson, number>();
 	for (const unit of set.units) {
 		for (const lesson of unit.lessons) {
 			const source = moved.get(lesson);
 			if (source === undefined) continue;
 			if (!lessonAccepted(choice, unit.number, lesson.number)) continue;
 			activeMoves.set(lesson, source);
+			landing.set(lesson, unit.number);
 		}
 	}
+	// A move may only land on a free place, or on one whose lesson moves away itself:
+	// otherwise the lesson sitting there would be dropped with its id and own facts. Dropping
+	// one move can occupy another's place again, so this repeats until nothing changes.
 	const movedAway = new Set<string>();
-	for (const source of activeMoves.values()) movedAway.add(source.id);
+	for (let changed = true; changed; ) {
+		changed = false;
+		movedAway.clear();
+		for (const source of activeMoves.values()) movedAway.add(source.id);
+		for (const [lesson] of activeMoves) {
+			const sitting = course.units
+				.find(
+					(unit) =>
+						unit.period === set.period && unit.number === landing.get(lesson),
+				)
+				?.lessons.find((entry) => entry.number === lesson.number);
+			if (sitting !== undefined && !movedAway.has(sitting.id)) {
+				activeMoves.delete(lesson);
+				changed = true;
+			}
+		}
+	}
 	const stripMoved = (unit: ModelUnit): ModelUnit => {
 		if (unit.period !== set.period || movedAway.size === 0) return unit;
 		const lessons = unit.lessons.filter((lesson) => !movedAway.has(lesson.id));
